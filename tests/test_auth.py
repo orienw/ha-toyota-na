@@ -232,6 +232,90 @@ def reauth_flows(hass, entry):
     ]
 
 
+def password_prompt(*prompts):
+    return {
+        "callbacks": [
+            {
+                "type": "PasswordCallback",
+                "output": [{"name": "prompt", "value": prompt}],
+                "input": [{"name": "IDToken1", "value": ""}],
+            }
+            for prompt in prompts
+        ]
+    }
+
+
+# Answers from Toyota's sign-in service: (status, JSON body), or the error raised instead.
+# A body of None is a page that isn't JSON.
+PASSWORD_PROMPT = (200, password_prompt("Password"))
+CODE_PROMPT = (200, password_prompt("One Time Password"))
+SIGNED_IN = (200, {"tokenId": "session"})
+REDIRECT = (302, None)
+TOKENS = (
+    200,
+    {
+        "access_token": "access",
+        "refresh_token": "refresh",
+        "id_token": jwt.encode(
+            {"sub": "guid", "aud": "oneappsdkclient", "email": "owner@example.com"},
+            key="",
+            algorithm="none",
+        ),
+        "expires_in": 3600,
+    },
+)
+
+
+class SignInReply:
+    def __init__(self, answer):
+        self._answer = answer
+
+    async def __aenter__(self):
+        if isinstance(self._answer, BaseException):
+            raise self._answer
+        self.status, self._body = self._answer
+        self.headers = {"Location": "com.toyota.oneapp:/oauth2Callback?code=code"}
+        return self
+
+    async def __aexit__(self, *exc):
+        return False
+
+    async def json(self, **_):
+        if self._body is None:
+            raise aiohttp.ContentTypeError(MagicMock(), (), message="text/html")
+        return copy.deepcopy(self._body)
+
+    def raise_for_status(self):
+        if self.status >= 400:
+            raise aiohttp.ClientResponseError(MagicMock(), (), status=self.status)
+
+
+class SignInService:
+    """Toyota's sign-in endpoints behind a fake aiohttp session, answering from scripts."""
+
+    def __init__(self, **answers):
+        self.answers = answers
+
+    def __call__(self, *args, **kwargs):
+        return self
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc):
+        return False
+
+    def _reply(self, url):
+        endpoint = urlparse(url).path.rsplit("/", 1)[-1]
+        return SignInReply(self.answers[endpoint].pop(0))
+
+    def post(self, url, **_):
+        return self._reply(url)
+
+    def get(self, url, **_):
+        return self._reply(url)
+
+
 class TestAuthFlow:
     @pytest.fixture
     async def setup_entry(self, hass):
@@ -368,6 +452,73 @@ class TestAuthFlow:
         assert (result["step_id"], result["errors"]) == ("user", {"base": "cannot_connect"})
         auth.request_tokens.assert_not_awaited()
 
+    @pytest.mark.parametrize(
+        ("after_code", "authorize", "tokens", "expected"),
+        [
+            ([SIGNED_IN], [(503, None)], [], ("user", "cannot_connect")),
+            ([SIGNED_IN], [TimeoutError()], [], ("user", "cannot_connect")),
+            ([SIGNED_IN], [(400, None)], [], ("user", "not_logged_in")),
+            ([SIGNED_IN], [REDIRECT], [(429, None)], ("user", "cannot_connect")),
+            (
+                [SIGNED_IN],
+                [REDIRECT],
+                [(400, {"error": "invalid_request"})],
+                ("user", "not_logged_in"),
+            ),
+            ([SIGNED_IN], [REDIRECT], [(200, {"access_token": "access"})], ("user", "unknown")),
+            ([PASSWORD_PROMPT, TimeoutError()], [], [], ("user", "cannot_connect")),
+            ([PASSWORD_PROMPT, (401, None)], [], [], ("user", "not_logged_in")),
+            ([(200, None)], [], [], ("user", "cannot_connect")),
+            ([TimeoutError()], [], [], ("otp", "cannot_connect")),
+            ([CODE_PROMPT], [], [], ("otp", "otp_not_logged_in")),
+        ],
+        ids=[
+            "authorization unavailable",
+            "authorization timed out",
+            "authorization refused",
+            "token exchange rate limited",
+            "token exchange refused",
+            "token exchange incomplete",
+            "password after the code timed out",
+            "password after the code refused",
+            "code answered with a web page",
+            "code timed out",
+            "code asked for again",
+        ],
+    )
+    async def test_code_can_be_retried_only_until_toyota_answers_it(
+        self, hass, setup_entry, after_code, authorize, tokens, expected
+    ):
+        service = SignInService(
+            authenticate=[PASSWORD_PROMPT, CODE_PROMPT, *after_code],
+            authorize=authorize,
+            access_token=tokens,
+        )
+        with patch.object(aiohttp, "ClientSession", service):
+            result = await self.sign_in(hass)
+            assert result["step_id"] == "otp"
+            result = await hass.config_entries.flow.async_configure(
+                result["flow_id"], {"code": "123456"}
+            )
+            assert (result["step_id"], result["errors"]) == (expected[0], {"base": expected[1]})
+
+            # Signing in from the form the user is left on still works.
+            if expected[0] == "user":
+                service.answers["authenticate"] += [PASSWORD_PROMPT, CODE_PROMPT]
+                result = await hass.config_entries.flow.async_configure(
+                    result["flow_id"], CREDENTIALS
+                )
+            service.answers["authenticate"].append(SIGNED_IN)
+            service.answers["authorize"].append(REDIRECT)
+            service.answers["access_token"].append(TOKENS)
+            result = await hass.config_entries.flow.async_configure(
+                result["flow_id"], {"code": "123456"}
+            )
+            await hass.async_block_till_done()
+
+        assert result["type"] is FlowResultType.CREATE_ENTRY
+        assert not any(service.answers.values())
+
     async def test_authorized_login_finishes_without_asking_for_otp(self, hass, auth):
         auth.authorize.return_value = "authorization-code"
 
@@ -381,6 +532,7 @@ class TestAuthFlow:
 
     async def test_otp_can_be_retried_before_finishing_login(self, hass, auth, caplog):
         auth.authorize.side_effect = [{"callbacks": []}, LoginError(), "code"]
+        auth.otp_callbacks = {"callbacks": []}
 
         result = await self.sign_in(hass)
         assert result["step_id"] == "otp"

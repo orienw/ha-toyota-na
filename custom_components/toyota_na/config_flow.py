@@ -96,6 +96,10 @@ class ToyotaNAConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 )
                 return await self._async_user_step(None, {"base": "otp_expired"})
             except AuthError as err:
+                if self.client.auth.otp_callbacks is None:
+                    # Toyota is past the code, so the code cannot be sent again.
+                    _LOGGER.error("Not logged in after the verification code was sent: %s", err)
+                    return await self._async_user_step(None, {"base": "not_logged_in"})
                 errors["base"] = "otp_not_logged_in"
                 _LOGGER.error("Not logged in with one time password: %s", err)
             except (aiohttp.ClientError, TimeoutError) as err:
@@ -103,10 +107,12 @@ class ToyotaNAConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     "Toyota sign-in service is unavailable: %s", str(err) or type(err).__name__
                 )
                 if self.client.auth.otp_callbacks is None:
-                    # Toyota ended the code's session, so the code cannot be sent again.
                     return await self._async_user_step(None, {"base": "cannot_connect"})
                 errors["base"] = "cannot_connect"
             except Exception:
+                if self.client.auth.otp_callbacks is None:
+                    _LOGGER.exception("Unknown error after the verification code was sent")
+                    return await self._async_user_step(None, {"base": "unknown"})
                 errors["base"] = "unknown"
                 _LOGGER.exception("Unknown error with one time password")
         return self.async_show_form(

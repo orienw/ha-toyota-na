@@ -333,16 +333,17 @@ class ToyotaOneAuth:
                 async with session.post(
                     f"{ToyotaOneAuth.AUTHENTICATE_URL}", json=data, headers=headers
                 ) as resp:
+                    if otp_submitted:
+                        # Toyota has answered the code, so its challenge can't be sent again.
+                        self.otp_callbacks = None
                     if resp.status != 200:
-                        if otp is not None:
-                            self.otp_callbacks = None
                         _LOGGER.info("Toyota authentication failed with HTTP %s", resp.status)
                         _raise_if_unavailable(resp)
                         stage = (
-                            "after the verification code was sent"
-                            if otp_submitted
-                            else "after the password was sent"
+                            "after the password was sent"
                             if password_submitted
+                            else "after the verification code was sent"
+                            if otp_submitted
                             else "before the password was sent"
                         )
                         raise terminal_error(
@@ -362,16 +363,20 @@ class ToyotaOneAuth:
                             and message.casefold() != "invalid otp"
                         ):
                             continue
-                        self.otp_callbacks = data
                         _LOGGER.error(
                             "Toyota rejected the authentication challenge: %s",
                             message or "unspecified error",
                         )
                         if message.casefold() == "password_history_failure":
                             raise PasswordHistoryError()
-                        if otp is not None and not _has_otp_callback(data):
-                            raise OtpSessionError("Toyota rejected the authentication challenge.")
-                        raise LoginError("Toyota rejected the authentication challenge.")
+                        if _has_otp_callback(data):
+                            # Toyota asks for the code again, so it can be retried.
+                            self.otp_callbacks = data
+                            raise LoginError("Toyota rejected the authentication challenge.")
+                        raise terminal_error("Toyota rejected the authentication challenge.")
+                    if otp_submitted and not _has_otp_callback(data):
+                        # Toyota accepted the code, so a later failure is a sign-in failure.
+                        terminal_error = LoginError
                     if "tokenId" in data:
                         break
                     if not any(cb.get("input") for cb in data.get("callbacks", [])):
