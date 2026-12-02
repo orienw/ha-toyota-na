@@ -97,7 +97,7 @@ class ToyotaNAConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 return await self._async_user_step(None, {"base": "otp_expired"})
             except AuthError as err:
                 if self.client.auth.otp_callbacks is None:
-                    # Toyota is past the code, so the code cannot be sent again.
+                    # The code's challenge is gone, so the code cannot be sent again.
                     _LOGGER.error("Not logged in after the verification code was sent: %s", err)
                     return await self._async_user_step(None, {"base": "not_logged_in"})
                 errors["base"] = "otp_not_logged_in"

@@ -334,7 +334,8 @@ class ToyotaOneAuth:
                     f"{ToyotaOneAuth.AUTHENTICATE_URL}", json=data, headers=headers
                 ) as resp:
                     if otp_submitted:
-                        # Toyota has answered the code, so its challenge can't be sent again.
+                        # Drop the code's challenge on any answer, even an error page.
+                        # Only a new code prompt brings one back.
                         self.otp_callbacks = None
                     if resp.status != 200:
                         _LOGGER.info("Toyota authentication failed with HTTP %s", resp.status)

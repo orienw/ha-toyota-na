@@ -250,6 +250,20 @@ def password_prompt(*prompts):
 PASSWORD_PROMPT = (200, password_prompt("Password"))
 CODE_PROMPT = (200, password_prompt("One Time Password"))
 SIGNED_IN = (200, {"tokenId": "session"})
+REFUSED = (
+    200,
+    {
+        "callbacks": [
+            {
+                "type": "TextOutputCallback",
+                "output": [
+                    {"name": "message", "value": "Invalid credentials"},
+                    {"name": "messageType", "value": "2"},
+                ],
+            }
+        ]
+    },
+)
 REDIRECT = (302, None)
 TOKENS = (
     200,
@@ -294,7 +308,7 @@ class SignInService:
     """Toyota's sign-in endpoints behind a fake aiohttp session, answering from scripts."""
 
     def __init__(self, **answers):
-        self.answers = answers
+        self.answers = {endpoint: list(script) for endpoint, script in answers.items()}
 
     def __call__(self, *args, **kwargs):
         return self
@@ -307,6 +321,8 @@ class SignInService:
 
     def _reply(self, url):
         endpoint = urlparse(url).path.rsplit("/", 1)[-1]
+        if not self.answers[endpoint]:
+            pytest.fail(f"Unscripted request to {endpoint}")
         return SignInReply(self.answers[endpoint].pop(0))
 
     def post(self, url, **_):
@@ -468,6 +484,8 @@ class TestAuthFlow:
             ([SIGNED_IN], [REDIRECT], [(200, {"access_token": "access"})], ("user", "unknown")),
             ([PASSWORD_PROMPT, TimeoutError()], [], [], ("user", "cannot_connect")),
             ([PASSWORD_PROMPT, (401, None)], [], [], ("user", "not_logged_in")),
+            ([PASSWORD_PROMPT, REFUSED], [], [], ("user", "not_logged_in")),
+            ([REFUSED], [], [], ("user", "otp_expired")),
             ([(200, None)], [], [], ("user", "cannot_connect")),
             ([TimeoutError()], [], [], ("otp", "cannot_connect")),
             ([CODE_PROMPT], [], [], ("otp", "otp_not_logged_in")),
@@ -480,7 +498,9 @@ class TestAuthFlow:
             "token exchange refused",
             "token exchange incomplete",
             "password after the code timed out",
+            "password after the code got HTTP 401",
             "password after the code refused",
+            "code refused",
             "code answered with a web page",
             "code timed out",
             "code asked for again",
@@ -1118,6 +1138,23 @@ class AuthPromptTests(unittest.IsolatedAsyncioTestCase):
 
         with self.assertRaisesRegex(LoginError, "HTTP 401 after the password was sent"):
             await auth_module.ToyotaOneAuth.authorize(self.auth, "owner", "secret")
+
+    async def test_rejected_password_after_otp_is_not_an_expired_code(self):
+        self.auth.otp_callbacks = {
+            "callbacks": [self.callback("PasswordCallback", "One Time Password")]
+        }
+        challenge = AsyncMock(status=200)
+        challenge.__aenter__.return_value = challenge
+        challenge.json.return_value = {"callbacks": [self.callback("PasswordCallback", "Password")]}
+        rejected = AsyncMock(status=401)
+        rejected.__aenter__.return_value = rejected
+        self.session.post.side_effect = [challenge, rejected]
+
+        with self.assertRaisesRegex(LoginError, "HTTP 401 after the password was sent") as caught:
+            await auth_module.ToyotaOneAuth.authorize(self.auth, "owner", "secret", "123456")
+
+        self.assertIs(LoginError, type(caught.exception))
+        self.assertIsNone(self.auth.otp_callbacks)
 
     async def test_rate_limits_and_server_errors_are_not_rejected_sign_ins(self):
         redirect = self.session.get.return_value
