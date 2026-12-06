@@ -979,13 +979,18 @@ class ToyotaVehicle:
         self._features[feature] = Opening(closed=merged_closed, locked=merged_locked)
         return True
 
-    def _store_numeric(self, feature, value, unit="", observed_at=None) -> bool:
+    def _store_numeric(
+        self, feature, value, unit="", observed_at=None, *, clear_if_none=False
+    ) -> bool:
         """Store a numeric reading unless a newer observation already exists."""
-        if value is None:
+        if value is None and not clear_if_none:
             return False
         if not self._accept_observation((feature, "value"), observed_at):
             return False
         current = self._features.get(feature)
+        if value is None and current is None:
+            # Keep the timestamp without discovering a sensor the vehicle has never reported.
+            return False
         if not unit and isinstance(current, Measurement) and current.unit:
             # A unitless reading would otherwise publish as whatever unit HA last displayed.
             unit = current.unit
@@ -998,6 +1003,45 @@ class ToyotaVehicle:
             value = None
         self._features[feature] = Measurement(value, unit)
         return True
+
+    def _store_session_reading(self, source, key, feature, observed_at, unit="") -> None:
+        if key not in source:
+            return
+        value = source[key]
+        if isinstance(value, dict):
+            if "value" not in value:
+                return
+            unit = value.get("unit") or unit
+            value = value["value"]
+        self._store_numeric(feature, value, unit, observed_at, clear_if_none=True)
+
+    def _store_electric_session_state(
+        self, state, plug_status, connector_status, observed_at
+    ) -> None:
+        unplugged = str(plug_status).lower() in ("12", "unplugged") or str(
+            connector_status
+        ).lower() in ("2", "disconnected")
+        charging = False if unplugged else normalize_charging_state(state)
+        if charging is None:
+            return
+        self._store_opening(VehicleFeatures.ChargingStatus, not charging, None, observed_at)
+        if not charging:
+            for feature in (
+                VehicleFeatures.RemainingChargeTime,
+                VehicleFeatures.RemainingChargeTimeTo80,
+                VehicleFeatures.ChargingRate,
+                VehicleFeatures.ChargeType,
+            ):
+                self._store_numeric(feature, None, observed_at=observed_at, clear_if_none=True)
+        if unplugged or str(state).lower() not in (
+            "external_power_active",
+            "external_power_active_hybrid",
+        ):
+            for feature in (
+                VehicleFeatures.BatteryPowerSupplyTime,
+                VehicleFeatures.GasolinePowerSupplyTime,
+            ):
+                self._store_numeric(feature, None, observed_at=observed_at, clear_if_none=True)
 
     def _store_location(self, feature, latitude, longitude, observed_at=None) -> bool:
         """Store a location unless a newer observation already exists."""
@@ -1075,15 +1119,24 @@ class ToyotaVehicle:
             ("evDistanceAC", VehicleFeatures.ChargeDistanceAC, distance_unit),
             ("chargeRemainingAmount", VehicleFeatures.ChargeLevel, "%"),
             ("plugStatus", VehicleFeatures.PlugStatus, ""),
-            ("remainingChargeTime", VehicleFeatures.RemainingChargeTime, "min"),
             ("gasolineTravelableDistance", VehicleFeatures.GasolineRange, distance_unit),
-            ("chargeType", VehicleFeatures.ChargeType, ""),
             ("connectorStatus", VehicleFeatures.ConnectorStatus, ""),
         ):
             self._store_numeric(feature, charge_info.get(key), unit, observed_at)
-        charging = normalize_charging_state(charge_info.get("plugStatus"))
-        if charging is not None:
-            self._store_opening(VehicleFeatures.ChargingStatus, not charging, None, observed_at)
+        self._store_session_reading(
+            charge_info,
+            "remainingChargeTime",
+            VehicleFeatures.RemainingChargeTime,
+            observed_at,
+            "min",
+        )
+        self._store_session_reading(
+            charge_info, "chargeType", VehicleFeatures.ChargeType, observed_at
+        )
+        plug_status = charge_info.get("plugStatus")
+        self._store_electric_session_state(
+            plug_status, plug_status, charge_info.get("connectorStatus"), observed_at
+        )
 
     def _parse_vehicle_status(self, vehicle_status: dict) -> None:
         if not vehicle_status:
@@ -1344,18 +1397,23 @@ class ToyotaVehicle:
         )
 
         gasoline = electric.get("gasoline") or {}
-        for source, key, feature in (
-            (battery, "powerSupplyPossibleTime", VehicleFeatures.BatteryPowerSupplyTime),
-            (gasoline, "powerSupplyPossibleTime", VehicleFeatures.GasolinePowerSupplyTime),
-            (gasoline, "travelableDistance", VehicleFeatures.GasolineRange),
+        for source, feature in (
+            (battery, VehicleFeatures.BatteryPowerSupplyTime),
+            (gasoline, VehicleFeatures.GasolinePowerSupplyTime),
         ):
-            measurement = source.get(key) or {}
-            self._store_numeric(
+            self._store_session_reading(
+                source,
+                "powerSupplyPossibleTime",
                 feature,
-                measurement.get("value"),
-                measurement.get("unit") or "",
                 parse_api_timestamp(source.get("lastUpdateDateTime")) or observed_at,
             )
+        gasoline_range = gasoline.get("travelableDistance") or {}
+        self._store_numeric(
+            VehicleFeatures.GasolineRange,
+            gasoline_range.get("value"),
+            gasoline_range.get("unit") or "",
+            parse_api_timestamp(gasoline.get("lastUpdateDateTime")) or observed_at,
+        )
 
         charging = electric.get("charging") or {}
         if not charging:
@@ -1371,23 +1429,13 @@ class ToyotaVehicle:
             charging_observed_at,
         )
 
-        self._store_numeric(
-            VehicleFeatures.ChargeType,
-            charging.get("chargeType"),
-            observed_at=charging_observed_at,
-        )
         for key, feature in (
+            ("chargeType", VehicleFeatures.ChargeType),
             ("remainingChargeTime", VehicleFeatures.RemainingChargeTime),
             ("actualChargingRate", VehicleFeatures.ChargingRate),
             ("remainingChargeTimeTo80Percent", VehicleFeatures.RemainingChargeTimeTo80),
         ):
-            measurement = charging.get(key) or {}
-            self._store_numeric(
-                feature,
-                measurement.get("value"),
-                measurement.get("unit") or "",
-                charging_observed_at,
-            )
+            self._store_session_reading(charging, key, feature, charging_observed_at)
         settings = charging.get("chargeSettings") or {}
         settings_observed_at = (
             parse_api_timestamp(settings.get("lastUpdateDateTime")) or charging_observed_at
@@ -1426,16 +1474,12 @@ class ToyotaVehicle:
             observed_at=charging_observed_at,
         )
 
-        is_charging = normalize_charging_state(charging.get("chargingState"))
-        if is_charging is None and not charging.get("chargingState"):
-            is_charging = normalize_charging_state(charging.get("chargingStatus") or plug_status)
-        if is_charging is not None:
-            self._store_opening(
-                VehicleFeatures.ChargingStatus,
-                closed=not is_charging,
-                locked=None,
-                observed_at=charging_observed_at,
-            )
+        self._store_electric_session_state(
+            charging.get("chargingState") or charging.get("chargingStatus") or plug_status,
+            plug_status,
+            connector.get("status"),
+            charging_observed_at,
+        )
 
     def _parse_telemetry(self, telemetry: dict) -> None:
         if not telemetry:

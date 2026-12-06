@@ -35,6 +35,98 @@ STATUS = {
 }
 
 
+async def test_session_sensors_follow_dated_readings_ends_and_partial_pushes(hass, setup_vehicles):
+    vehicle = make_24mm_vehicle()
+    charge = {
+        "remainingChargeTime": {"value": 35, "unit": "min"},
+        "remainingChargeTimeTo80Percent": {"value": 15, "unit": "min"},
+        "actualChargingRate": {"value": 6, "unit": "kW"},
+        "chargeType": "AC",
+    }
+    supply = {"powerSupplyPossibleTime": {"value": 3, "unit": "h"}}
+
+    def report(minute, **sections):
+        vehicle.apply_graphql_status(
+            {
+                "electric": {
+                    "lastUpdateDateTime": f"2026-09-14T12:{minute:02d}:00Z",
+                    **sections,
+                }
+            }
+        )
+
+    report(0, charging=charge, battery=supply, gasoline=supply)
+    account = await setup_vehicles([vehicle])
+    names = (
+        "Remaining Charge Time",
+        "Remaining Charge Time to 80%",
+        "Charging Rate",
+        "Charge Type",
+        "Battery Power Supply Time",
+        "Gasoline Power Supply Time",
+    )
+    ids = [entity_id(hass, "sensor", f"{vehicle.vin}.{name}") for name in names]
+
+    def states():
+        account.coordinator.async_update_listeners()
+        return [hass.states.get(sensor).state for sensor in ids]
+
+    active = states()
+    assert all(value not in ("unknown", "unavailable") for value in active)
+    report(2, charging={"actualChargingRate": {"unit": "kW"}}, gasoline={})
+    assert states() == active
+    report(
+        3,
+        charging={"actualChargingRate": {"value": None}, "chargeType": None},
+        battery={"powerSupplyPossibleTime": None},
+    )
+    report(1, charging=charge, battery=supply, gasoline=supply)
+    assert states() == [*active[:2], "unknown", "unknown", "unknown", active[5]]
+
+    report(4, charging={**charge, "chargingState": "external_power_active"}, battery=supply)
+    assert states() == ["unknown"] * 4 + active[4:]
+    report(5, charging={"chargingState": "charging", **charge})
+    assert states() == active[:4] + ["unknown"] * 2
+    report(7, charging={"connector": {"plugStatus": "unplugged"}})
+    report(6, charging=charge, battery=supply, gasoline=supply)
+    assert states() == ["unknown"] * 6
+    report(8, charging=charge, battery=supply, gasoline=supply)
+    assert states() == active
+    report(
+        9,
+        battery={**supply, "lastUpdateDateTime": "2026-09-14T12:11:00Z"},
+        charging={"connector": {"status": "disconnected", "plugStatus": "plugged_in"}},
+    )
+    assert states() == ["unknown"] * 4 + [active[4], "unknown"]
+
+
+def test_rest_charge_readings_clear_on_explicit_null_and_completion():
+    vehicle = make_17cy_vehicle()
+
+    def report(minute, **charge_info):
+        vehicle._parse_electric_status(
+            {
+                "vehicleInfo": {
+                    "acquisitionDatetime": f"2026-09-14T12:{minute:02d}:00Z",
+                    "chargeInfo": charge_info,
+                }
+            }
+        )
+
+    def values():
+        return [
+            vehicle.features[key].value
+            for key in (VehicleFeatures.RemainingChargeTime, VehicleFeatures.ChargeType)
+        ]
+
+    report(1, remainingChargeTime=25, chargeType=1, plugStatus=40)
+    report(2, remainingChargeTime=None)
+    assert values() == [None, 1]
+    report(4, plugStatus=45)
+    report(3, remainingChargeTime=10, chargeType=1, plugStatus=40)
+    assert values() == [None, None]
+
+
 @pytest.mark.parametrize("section", ["Back window", "Glass Hatch"])
 @pytest.mark.parametrize("factory", [make_17cy_vehicle, make_vehicle])
 async def test_legacy_glass_hatch_reports_position_without_adding_a_lock(
