@@ -195,6 +195,33 @@ class TestButtons:
         assert hass.states.get(lock.entity_id).state == "unavailable"
 
 
+async def test_windows_and_moonroof_use_the_home_assistant_window_icon(hass, setup_vehicles):
+    vehicle = FakeVehicle(set())
+    windows = {
+        "Front Driver Window": VehicleFeatures.FrontDriverWindow,
+        "Front Passenger Window": VehicleFeatures.FrontPassengerWindow,
+        "Rear Driver Window": VehicleFeatures.RearDriverWindow,
+        "Rear Passenger Window": VehicleFeatures.RearPassengerWindow,
+        "Moonroof": VehicleFeatures.Moonroof,
+    }
+    vehicle.features = {feature: Opening(closed=True) for feature in windows.values()}
+    vehicle.features[VehicleFeatures.FrontDriverDoor] = Opening(closed=True, locked=True)
+    account = await setup_vehicles([vehicle])
+
+    def attributes(name):
+        return hass.states.get(entity_id(hass, "binary_sensor", f"{vehicle.vin}.{name}")).attributes
+
+    for closed in (True, False):
+        for feature in windows.values():
+            vehicle.features[feature] = Opening(closed=closed)
+        await update(hass, account)
+        for name in windows:
+            assert attributes(name)["device_class"] == "window"
+            assert "icon" not in attributes(name)
+    assert attributes("Front Driver Door")["icon"] == "mdi:car-door"
+    assert attributes("Front Driver Door Lock")["icon"] == "mdi:car-door-lock"
+
+
 class TestBinarySensorCleanup:
     @pytest.mark.parametrize("closed", [True, False])
     async def test_position_only_door_does_not_report_lock_state(

@@ -67,7 +67,7 @@ async def async_setup_entry(
                     continue
                 yield ToyotaBinarySensor(
                     feature,
-                    cast(str, entity_config["icon"]),
+                    cast(str | None, entity_config.get("icon")),
                     cast(BinarySensorDeviceClass, entity_config["device_class"]),
                     coordinator,
                     name,
@@ -88,27 +88,22 @@ async def async_setup_entry(
 class ToyotaBinarySensor(ToyotaNABaseEntity, BinarySensorEntity):
     _device_class: BinarySensorDeviceClass | str
     _vehicle_feature: VehicleFeatures
-    _icon: str
 
     def __init__(
         self,
         vehicle_feature: VehicleFeatures,
-        icon: str,
+        icon: str | None,
         device_class: BinarySensorDeviceClass | str,
         *args: Any,
     ):
         super().__init__(*args)
-        self._icon = icon
+        self._attr_icon = icon
         self._device_class = device_class
         self._vehicle_feature = vehicle_feature
 
     @property
     def device_class(self):
         return self._device_class
-
-    @property
-    def icon(self):
-        return self._icon
 
     @property
     def is_on(self):
