@@ -221,8 +221,8 @@ class ToyotaCoordinator(DataUpdateCoordinator[list[ToyotaVehicle]]):
                             vehicle.model_year,
                             vehicle.model_name,
                         )
-                        await vehicle.poll_vehicle_refresh()
                         record_vehicle_wake(self.hass, entry, vehicle.vin)
+                        await vehicle.poll_vehicle_refresh()
                         wake_requested = True
                     except AuthError:
                         raise

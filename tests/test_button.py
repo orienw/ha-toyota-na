@@ -440,6 +440,21 @@ class TestCoordinatorUpdate:
         # This poll and one follow-up.
         assert account.get_vehicles.await_count == polls + 2
 
+    async def test_failed_automatic_wake_waits_the_configured_interval(
+        self, setup_vehicles, freezer
+    ):
+        vehicle = FakeVehicle(set())
+        with patch.object(vehicle, "poll_vehicle_refresh", side_effect=RuntimeError) as wake:
+            account = await setup_vehicles([vehicle], options={CONF_WAKE_INTERVAL: 7200})
+            wake.assert_awaited_once()
+            freezer.tick(timedelta(minutes=10))
+            await account.coordinator.async_refresh()
+            wake.assert_awaited_once()
+
+            freezer.tick(timedelta(minutes=110))
+            await account.coordinator.async_refresh()
+            assert wake.await_count == 2
+
 
 class TestOptionsFlow:
     async def open(self, hass, *, options=None):

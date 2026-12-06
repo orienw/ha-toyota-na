@@ -174,7 +174,8 @@ behavior:
   Assistant polls Toyota's cloud every 10 minutes without waking the vehicle.
   Readings stay at whatever the vehicle last sent to Toyota; **Refresh Status**
   and remote commands still work on demand. Pick a wake interval (every 2, 6,
-  12, or 24 hours) if you want automatic vehicle wakes.
+  12, or 24 hours) if you want automatic vehicle wakes. After a failed attempt,
+  Home Assistant waits the selected interval before trying that vehicle again.
 * **Use telemetry for windows and moonroof** (default: off): Some vehicles only
   report window and moonroof states in telemetry. Turn this on if those sensors
   are unavailable. Telemetry can lag behind actual state, so vehicle status
