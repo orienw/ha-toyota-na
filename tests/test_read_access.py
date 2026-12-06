@@ -51,19 +51,17 @@ class _Response:
 
 
 def appsync_client():
-    client = types.SimpleNamespace(
+    client = client_module.ToyotaOneClient(
         auth=types.SimpleNamespace(
             get_guid=AsyncMock(return_value="guid"),
             get_device_id=lambda: "device",
             get_access_token=AsyncMock(return_value="token"),
         ),
+    )
+    return types.SimpleNamespace(
         get_telemetry=AsyncMock(return_value={}),
+        graphql_get_vehicle_status=client.graphql_get_vehicle_status,
     )
-    client.graphql_request = types.MethodType(client_module.ToyotaOneClient.graphql_request, client)
-    client.graphql_get_vehicle_status = types.MethodType(
-        client_module.ToyotaOneClient.graphql_get_vehicle_status, client
-    )
-    return client
 
 
 def http_session():

@@ -4,6 +4,7 @@ Other integration tests replace the client, vehicles or WebSocket handler. These
 so they catch the seams between those parts: sign-in recovery, reauthentication and live updates.
 """
 
+import aiohttp
 import payloads
 import pytest
 from common import entity_id
@@ -134,9 +135,13 @@ async def test_failed_token_refresh_starts_reauth_and_stops_live_updates(hass, t
 
 async def test_vehicle_toyota_refuses_keeps_the_account_signed_in(hass, toyota):
     cloud, entry = await toyota([APPSYNC_EV, APPSYNC_GAS])
-    cloud.refused_vins.add(APPSYNC_EV["vin"])
+    refusal = ("POST", "GetVehicleStatus", APPSYNC_EV["vin"])
+    cloud.refused_requests.add(refusal)
     cloud.graphql_status[APPSYNC_GAS["vin"]] = pushed_status(APPSYNC_GAS["vin"], 30000)
 
+    await poll(hass, entry)
+    # Success for a different operation or another VIN does not re-arm the refresh.
+    await entry.runtime_data.client.graphql_confirm_subscription(APPSYNC_EV["vin"])
     await poll(hass, entry)
 
     # The refusal looks like a rejected token, so the client refreshes once, then gives up.
@@ -145,6 +150,76 @@ async def test_vehicle_toyota_refuses_keeps_the_account_signed_in(hass, toyota):
     assert odometer(hass, APPSYNC_GAS) == "30000"
     assert odometer(hass, APPSYNC_EV) == "12345"
     assert not cloud.socket.closed
+    cloud.refused_requests.remove(refusal)
+    await poll(hass, entry)
+    cloud.refused_requests.add(refusal)
+    await poll(hass, entry)
+    assert cloud.refreshes == 2
+
+
+async def test_rest_refusals_refresh_once_per_vehicle_and_endpoint(hass, toyota):
+    cloud, entry = await toyota([REST_GAS, LEGACY_GAS])
+    telemetry = ("GET", "/oneapi/v2/telemetry", REST_GAS["vin"])
+    tire_path = "/oneapi/v1/telemetry/tires/pressure"
+    cloud.refused_requests.update({telemetry, ("GET", tire_path, REST_GAS["vin"])})
+    await poll(hass, entry)
+    await poll(hass, entry)
+    assert cloud.refreshes == 2
+
+    cloud.refused_requests.add(("GET", tire_path, LEGACY_GAS["vin"]))
+    await poll(hass, entry)
+    assert cloud.refreshes == 3
+    cloud.refused_requests.remove(telemetry)
+    await poll(hass, entry)
+    cloud.refused_requests.add(telemetry)
+    await poll(hass, entry)
+    assert cloud.refreshes == 4
+    assert not reauth_started(hass)
+
+
+@pytest.mark.parametrize("transport", ["REST", "GraphQL"])
+async def test_refused_writes_wait_for_user_retries_and_recover_after_success(toyota, transport):
+    cloud, entry = await toyota([APPSYNC_EV])
+    client = entry.runtime_data.client
+    vin = APPSYNC_EV["vin"]
+    if transport == "REST":
+        refusal = ("PUT", "/v1/remote/route/climate-settings", vin)
+        requests = {"path": refusal[1]}
+
+        def send():
+            return client.update_climate_settings(vin, "24MM", {"settingsOn": True})
+
+        error = aiohttp.ClientResponseError
+    else:
+        refusal = ("POST", "RefreshVehicleStatus", vin)
+        requests = {"operation": refusal[1]}
+
+        def send():
+            return client.graphql_refresh_status(vin)
+
+        error = RuntimeError
+
+    cloud.refused_requests.add(refusal)
+    before = len(cloud.requested(**requests))
+    with pytest.raises(RuntimeError, match="Credentials were refreshed"):
+        await send()
+    assert cloud.refreshes == 1
+    # Another endpoint can rotate the token before the next explicit command.
+    cloud.revoke_access_token()
+    await client.get_user_vehicle_list()
+    assert cloud.refreshes == 2
+    for _ in range(2):
+        with pytest.raises(error):
+            await send()
+    assert cloud.refreshes == 2
+    assert len(cloud.requested(**requests)) == before + 3
+    cloud.refused_requests.remove(refusal)
+    await send()
+    cloud.refused_requests.add(refusal)
+    with pytest.raises(RuntimeError, match="Credentials were refreshed"):
+        await send()
+    assert cloud.refreshes == 3
+    assert len(cloud.requested(**requests)) == before + 5
 
 
 async def test_sign_in_failure_during_an_action_stops_live_updates(hass, toyota):

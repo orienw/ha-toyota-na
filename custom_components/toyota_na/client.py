@@ -90,6 +90,34 @@ class ToyotaOneClient:
     def __init__(self, auth=None, session=None):
         self._session = session
         self.auth = auth or ToyotaOneAuth(session=session)
+        # Reads enter after the retry is refused. A write tries the refreshed token
+        # only on the next explicit request, which clears the entry if it succeeds.
+        self._refreshed_vehicle_requests: set[tuple[str, str, str]] = set()
+
+    async def _retry_rejected_token(
+        self,
+        key: tuple[str, str, str] | None,
+        token: str,
+        *,
+        previously_refreshed: bool,
+        retried: bool,
+        read_only: bool,
+    ) -> bool:
+        """Refresh after a first rejection and allow only a read to be replayed."""
+        if previously_refreshed and key in self._refreshed_vehicle_requests:
+            return False
+        if retried:
+            if key is not None:
+                self._refreshed_vehicle_requests.add(key)
+            return False
+        await self.auth.check_tokens(rejected_token=token)
+        if not read_only:
+            if key is not None:
+                self._refreshed_vehicle_requests.add(key)
+            raise RuntimeError(
+                "Toyota could not authenticate the request. Credentials were refreshed; retry the action."
+            )
+        return True
 
     async def api_get(self, endpoint, header_params=None):
         return await self.api_request("GET", endpoint, header_params)
@@ -527,6 +555,8 @@ class ToyotaOneClient:
         }
         if backdoor_type:
             headers["backdoorType"] = backdoor_type
+        auth_key = ("GraphQL", headers["vin"], operation_name) if headers["vin"] else None
+        previously_refreshed = auth_key is not None and auth_key in self._refreshed_vehicle_requests
         payload = {
             "operationName": operation_name,
             "query": query,
@@ -572,12 +602,13 @@ class ToyotaOneClient:
                 auth_failed = status == 401 or _token_rejected(auth_errors)
                 # A rejection after a successful refresh is about this request, such as a
                 # vehicle without access, not the sign-in. A failed refresh raises TokenExpired.
-                if auth_failed and not auth_retried:
-                    await self.auth.check_tokens(rejected_token=token)
-                    if not read_only:
-                        raise RuntimeError(
-                            "Toyota could not authenticate the request. Credentials were refreshed; retry the action."
-                        )
+                if auth_failed and await self._retry_rejected_token(
+                    auth_key,
+                    token,
+                    previously_refreshed=previously_refreshed,
+                    retried=auth_retried,
+                    read_only=read_only,
+                ):
                     auth_retried = True
                     continue
                 if read_only and (status == 429 or status >= 500) and retries < 2:
@@ -589,6 +620,8 @@ class ToyotaOneClient:
                     if raise_errors:
                         raise RuntimeError("Toyota GraphQL returned an invalid response.")
                     return original_data
+                if auth_key and status < 400 and not errors and data is not None:
+                    self._refreshed_vehicle_requests.discard(auth_key)
                 if read_only and fallback_query and status in (200, 400):
                     recovery_sections = _failed_status_sections(data, errors)
                     if recovery_sections or (
@@ -842,6 +875,10 @@ class ToyotaOneClient:
             endpoint = endpoint[1:]
 
         url = urljoin(API_GATEWAY, endpoint)
+        vehicle_headers = header_params or {}
+        vin = vehicle_headers.get("VIN") or vehicle_headers.get("vin")
+        auth_key = (method.upper(), vin, url.partition("?")[0]) if vin else None
+        previously_refreshed = auth_key is not None and auth_key in self._refreshed_vehicle_requests
         auth_retried = False
 
         async with request_session(getattr(self, "_session", None)) as (session, shared):
@@ -874,18 +911,15 @@ class ToyotaOneClient:
                             parsed_body = None
                         check_tokens = getattr(self.auth, "check_tokens", None)
                         if resp.status == 401 and callable(check_tokens):
-                            if auth_retried:
-                                if auth_failure_raises_expired:
-                                    raise TokenExpired(
-                                        "Toyota rejected the refreshed access token."
-                                    )
-                            elif sent_token is not None:
-                                await check_tokens(rejected_token=sent_token)
-                                if method.upper() != "GET":
-                                    raise RuntimeError(
-                                        "Toyota could not authenticate the request. "
-                                        "Credentials were refreshed; retry the action."
-                                    )
+                            if auth_failure_raises_expired and auth_retried:
+                                raise TokenExpired("Toyota rejected the refreshed access token.")
+                            if sent_token is not None and await self._retry_rejected_token(
+                                auth_key,
+                                sent_token,
+                                previously_refreshed=previously_refreshed,
+                                retried=auth_retried,
+                                read_only=method.upper() == "GET",
+                            ):
                                 auth_retried = True
                                 continue
                         try:
@@ -908,6 +942,8 @@ class ToyotaOneClient:
                             raise
                     try:
                         resp_json = await resp.json()
+                        if auth_key:
+                            self._refreshed_vehicle_requests.discard(auth_key)
                         if isinstance(resp_json, dict) and "payload" in resp_json and not envelope:
                             return resp_json["payload"]
                         return resp_json

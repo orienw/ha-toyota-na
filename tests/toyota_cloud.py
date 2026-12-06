@@ -157,8 +157,8 @@ class ToyotaCloud:
         self.rest_status = {}
         self.telemetry = {}
         self.engine_status = {}
-        # VINs whose AppSync status read Toyota refuses with APIGW-403, whatever the token.
-        self.refused_vins = set()
+        # Vehicle requests the fake refuses even with a valid token.
+        self.refused_requests = set()
         self.requests = []
         self.sockets = []
         self.subscriptions = {}
@@ -206,6 +206,11 @@ class ToyotaCloud:
         authorization = headers.get("AUTHORIZATION") or headers.get("Authorization") or ""
         if authorization != f"Bearer {self.access_token}":
             return 401, {"errors": [{"message": "Unauthorized"}]}
+        vin = headers.get("VIN") or headers.get("vin")
+        if (method, operation or path, vin) in self.refused_requests:
+            if operation:
+                return 200, {"errors": [{"errorType": "APIGW-403", "message": "Forbidden"}]}
+            return 401, {"status": {"messages": [{"description": "Unauthorized"}]}}
         if path == "/graphql":
             return self._graphql(operation, body.get("variables") or {})
         return 200, {"payload": self._rest(method, path, headers.get("VIN"))}
@@ -227,11 +232,6 @@ class ToyotaCloud:
     def _graphql(self, operation, variables):
         if operation == "GetVehicleStatus":
             vin = variables["vin"]
-            if vin in self.refused_vins:
-                return 200, {
-                    "data": {"getVehicleStatus": None},
-                    "errors": [{"errorType": "APIGW-403", "message": "Forbidden"}],
-                }
             return 200, {"data": {"getVehicleStatus": copy.deepcopy(self.graphql_status[vin])}}
         if operation == "ConfirmSubscriptionStatus":
             return 200, {"data": {"confirmSubscriptionStatus": {"status": "ACTIVE"}}}

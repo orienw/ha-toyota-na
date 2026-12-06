@@ -190,9 +190,9 @@ class _HttpSession:
         return _Response()
 
 
-class _HttpClient:
-    auth = _Auth()
-    graphql_request = client_module.ToyotaOneClient.graphql_request
+class _HttpClient(client_module.ToyotaOneClient):
+    def __init__(self):
+        super().__init__(auth=_Auth())
 
 
 class AppSyncTransportTests(unittest.IsolatedAsyncioTestCase):
@@ -445,8 +445,7 @@ class GraphQLRecoveryTests(unittest.IsolatedAsyncioTestCase):
             get_device_id=lambda: "device",
             check_tokens=AsyncMock(),
         )
-        self.client = _HttpClient()
-        self.client.auth = self.auth
+        self.client = client_module.ToyotaOneClient(auth=self.auth)
         self.session = MagicMock()
         self.session.__aenter__.return_value = self.session
         session_patch = patch.object(
@@ -867,6 +866,23 @@ class GraphQLRecoveryTests(unittest.IsolatedAsyncioTestCase):
                 self.client, "Read", "query Read { vin }", {}, read_only=True
             )
         self.assertEqual(1, self.session.post.call_count)
+
+    async def test_vehicle_needs_two_token_refusals_and_a_success_rearms_the_refresh(self):
+        denied = _Response(401, {})
+        other_failure = _Response(403, {"message": "Feature unavailable"})
+        for responses, refreshes in (
+            ([denied, other_failure], 1),
+            ([denied, denied], 2),
+            ([other_failure], 2),
+            ([denied], 2),
+            ([_Response()], 2),
+            ([denied, _Response()], 3),
+        ):
+            self.session.post.reset_mock()
+            self.session.post.side_effect = responses
+            await self.client.graphql_get_vehicle_status("TESTVIN24")
+            self.assertEqual(len(responses), self.session.post.call_count)
+            self.assertEqual(refreshes, self.auth.check_tokens.await_count)
 
     async def test_permission_errors_do_not_refresh_and_partial_data_survives(self):
         for response, expected in (
