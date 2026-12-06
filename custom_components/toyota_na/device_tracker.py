@@ -64,6 +64,10 @@ class ToyotaDeviceTracker(ToyotaNABaseEntity, TrackerEntity):
         return self._icon
 
     @property
+    def force_update(self) -> bool:
+        return False
+
+    @property
     def latitude(self):
         feat = cast(Location, self.feature(self._feature))
         if feat is not None:

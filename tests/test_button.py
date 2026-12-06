@@ -8,7 +8,7 @@ import pytest
 from common import FakeClient, FakeVehicle, FakeWebSocket, account_entry, entity_id, set_up, settle
 from ha_helpers import async_capture_events, async_fire_time_changed
 from homeassistant.components.sensor import SensorDeviceClass
-from homeassistant.const import UnitOfPressure
+from homeassistant.const import EVENT_STATE_CHANGED, UnitOfPressure
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
@@ -328,6 +328,27 @@ class TestNumericSensors:
 
 
 class TestDeviceTracker:
+    async def test_tracker_only_fires_a_state_change_when_its_location_changes(
+        self, hass, setup_vehicles
+    ):
+        vehicle = FakeVehicle(set())
+        vehicle.features[VehicleFeatures.ParkingLocation] = Location(34.05, -118.25)
+        account = await setup_vehicles([vehicle])
+        tracker = entity_id(hass, "device_tracker", "TESTVIN.Last Parked Location")
+        events = async_capture_events(hass, EVENT_STATE_CHANGED)
+
+        await account.coordinator.async_refresh()
+        await update(hass, account)
+        assert not [event for event in events if event.data["entity_id"] == tracker]
+
+        vehicle.features[VehicleFeatures.ParkingLocation] = Location(34.06, -118.25)
+        await update(hass, account)
+        assert [
+            event.data["new_state"].attributes["latitude"]
+            for event in events
+            if event.data["entity_id"] == tracker
+        ] == [34.06]
+
     async def test_unsubscribed_vehicle_exposes_both_location_entities(self, hass, setup_vehicles):
         vehicle = FakeVehicle(set())
         vehicle.subscribed = False
