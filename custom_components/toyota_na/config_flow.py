@@ -137,6 +137,7 @@ class ToyotaNAConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         }
 
     async def async_create_or_update_entry(self, data):
+        entry: config_entries.ConfigEntry | None
         guid = data["tokens"].get("guid")
         if self.source == config_entries.SOURCE_REAUTH:
             entry = self._get_reauth_entry()
