@@ -75,7 +75,9 @@ class ToyotaNAConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
     async def async_step_otp(self, user_input=None):
         errors = {}
-        if user_input is not None:
+        if user_input is not None and user_input.get("start_over"):
+            return await self.async_step_user()
+        if user_input is not None and user_input.get("code", "").strip():
             try:
                 authorization = await self.client.auth.authorize(
                     self.user_info["username"],
@@ -115,9 +117,13 @@ class ToyotaNAConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     return await self._async_user_step(None, {"base": "unknown"})
                 errors["base"] = "unknown"
                 _LOGGER.exception("Unknown error with one time password")
+        elif user_input is not None:
+            errors["code"] = "code_required"
         return self.async_show_form(
             step_id="otp",
-            data_schema=vol.Schema({vol.Required("code"): str}),
+            data_schema=vol.Schema(
+                {vol.Optional("code"): str, vol.Optional("start_over", default=False): bool}
+            ),
             errors=errors,
         )
 

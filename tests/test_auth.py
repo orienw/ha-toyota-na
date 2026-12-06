@@ -577,6 +577,34 @@ class TestAuthFlow:
         auth.request_tokens.assert_awaited_once_with("code")
 
     @pytest.mark.parametrize("source", ["user", "reauth"])
+    async def test_verification_can_restart_sign_in_without_a_code(self, hass, auth, source):
+        entry = account_entry()
+        auth.get_tokens = lambda: {"guid": "test-guid", "access_token": "new"}
+        initial = None
+        if source == "reauth":
+            entry.add_to_hass(hass)
+            initial = await entry.start_reauth_flow(hass)
+        auth.authorize.side_effect = [{"callbacks": []}, {"callbacks": []}, "authorization"]
+        otp = await self.sign_in(hass, initial)
+        flow_id = otp["flow_id"]
+        blank = await hass.config_entries.flow.async_configure(flow_id, {})
+        assert (blank["step_id"], blank["errors"]) == ("otp", {"code": "code_required"})
+        restart = await hass.config_entries.flow.async_configure(flow_id, {"start_over": True})
+        assert restart["step_id"] == "user"
+        auth.authorize.assert_awaited_once_with("owner", "password")
+        auth.request_tokens.assert_not_awaited()
+        second = await self.sign_in(hass, restart)
+        assert second["step_id"] == "otp"
+        result = await hass.config_entries.flow.async_configure(flow_id, {"code": "123456"})
+        await hass.async_block_till_done()
+        if source == "reauth":
+            assert result["reason"] == "reauth_successful"
+            assert hass.config_entries.async_entries(DOMAIN) == [entry]
+        else:
+            assert result["type"] is FlowResultType.CREATE_ENTRY
+        auth.request_tokens.assert_awaited_once_with("authorization")
+
+    @pytest.mark.parametrize("source", ["user", "reauth"])
     @pytest.mark.parametrize("after_otp", [False, True])
     async def test_password_history_errors_return_to_credentials(
         self, hass, auth, caplog, source, after_otp

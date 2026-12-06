@@ -158,7 +158,9 @@ Confirm HACS shows `orienw/ha-toyota-na` as downloaded.
 
 Add **Toyota (North America)** under **Settings > Devices & services**. Sign in
 with your Toyota or Lexus username and password, then enter the verification
-code sent to your email or phone.
+code sent to your email or phone. If the code never arrives, select
+**Start sign-in over** on the verification form and submit it to return to
+the username and password step.
 
 **Apple, Google, or Facebook accounts:** Social sign-in is not supported. Sign
 out of the Toyota or Lexus mobile app, start signing in with the same email
