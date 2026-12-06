@@ -22,6 +22,15 @@ async def _handle_auth_error(coordinator, err: AuthError) -> None:
 
 
 async def refresh_after_command(coordinator, vin=None, command=None, *, delay=10):
+    if command in (
+        RemoteRequestCommand.SoundHorn,
+        RemoteRequestCommand.HazardsOn,
+        RemoteRequestCommand.HazardsOff,
+        RemoteRequestCommand.HeadlightsOn,
+        RemoteRequestCommand.VehicleFinder,
+        RemoteRequestCommand.SoundBuzzer,
+    ):
+        return
     try:
         if command in (RemoteRequestCommand.DoorLock, RemoteRequestCommand.DoorUnlock):
             for _ in range(3):

@@ -6,7 +6,7 @@ from datetime import timedelta
 from unittest.mock import AsyncMock, patch
 
 import pytest
-from common import FakeVehicle, entity_id, make_17cy_vehicle, make_vehicle
+from common import FakeVehicle, entity_id, make_17cy_vehicle, make_vehicle, settle
 from ha_helpers import async_fire_time_changed
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
@@ -27,6 +27,28 @@ async def press(hass, name):
         {"entity_id": entity_id(hass, "button", f"TESTVIN.{name}")},
         blocking=True,
     )
+
+
+async def test_signalling_commands_send_without_a_followup_poll(hass, setup_vehicles):
+    commands = {
+        "sound_horn": RemoteRequestCommand.SoundHorn,
+        "hazards_on": RemoteRequestCommand.HazardsOn,
+        "hazards_off": RemoteRequestCommand.HazardsOff,
+        "headlights_on": RemoteRequestCommand.HeadlightsOn,
+        "find_vehicle": RemoteRequestCommand.VehicleFinder,
+        "sound_buzzer": RemoteRequestCommand.SoundBuzzer,
+    }
+    vehicle = FakeVehicle(set(commands.values()))
+    account = await setup_vehicles([vehicle])
+    button = entity_id(hass, "button", "TESTVIN.Flash Hazards")
+    device_id = er.async_get(hass).async_get(button).device_id
+    polls = account.get_vehicles.await_count
+    for service in commands:
+        await hass.services.async_call(DOMAIN, service, {"vehicle": device_id}, blocking=True)
+    await press(hass, "Flash Hazards")
+    await settle(hass)
+    assert vehicle.sent == [*commands.values(), RemoteRequestCommand.HazardsOn]
+    assert account.get_vehicles.await_count == polls
 
 
 async def test_engine_button_polls_until_started_without_account_polls_or_wakes(
