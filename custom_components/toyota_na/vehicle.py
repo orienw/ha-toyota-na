@@ -16,7 +16,7 @@ from .charging_helpers import (
     schedule_matches,
 )
 from .client import ToyotaOneClient
-from .climate_helpers import apply_climate_changes
+from .climate_helpers import apply_climate_changes, has_climate_settings
 from .climate_schedule_helpers import build_climate_schedule, climate_schedule_matches
 from .exceptions import AuthError
 from .generations import GENERATION_TRANSPORTS, ApiVehicleGeneration, GenerationTransport
@@ -556,7 +556,7 @@ class ToyotaVehicle:
             settings = await self._client.get_climate_settings(
                 self.vin, self.api_generation, self.region, self.brand
             )
-            if not isinstance(settings, dict) or not settings:
+            if not has_climate_settings(settings):
                 raise RuntimeError("Toyota did not return climate settings.")
             settings = apply_climate_changes(settings, changes)
             await self._client.update_climate_settings(
@@ -1636,9 +1636,8 @@ class ToyotaVehicle:
     def _parse_tire_pressure(self, status) -> None:
         if not status or not isinstance(status, dict) or status.get("vin", self.vin) != self.vin:
             return
-        # An unusable response must not replace the last one read.
-        self._tire_pressure = status
         observed_at = parse_api_timestamp(status.get("tirePressureTimestamp"))
+        has_reading = observed_at is not None
         for key, warning_feature in (
             ("flTirePressure", VehicleFeatures.FrontDriverTireWarning),
             ("frTirePressure", VehicleFeatures.FrontPassengerTireWarning),
@@ -1651,9 +1650,11 @@ class ToyotaVehicle:
                 continue
             warning = tire.get("displayLowTirePressureWarning")
             if isinstance(warning, bool):
+                has_reading = True
                 self._store_opening(warning_feature, not warning, None, observed_at)
             value = tire.get("value")
             if type(value) in (int, float):
+                has_reading = True
                 self._store_numeric(
                     self._vehicle_telemetry_map[key],
                     value,
@@ -1666,6 +1667,8 @@ class ToyotaVehicle:
                 observed_at.timestamp(),
                 observed_at=observed_at,
             )
+        if has_reading:
+            self._tire_pressure = status
 
     async def update_climate(self) -> None:
         if self.supports_climate_settings:
@@ -1673,7 +1676,7 @@ class ToyotaVehicle:
                 settings = await self._client.get_climate_settings(
                     self.vin, self.api_generation, self.region, self.brand
                 )
-                if isinstance(settings, dict) and settings:
+                if has_climate_settings(settings):
                     self._climate_settings.clear()
                     self._climate_settings.update(settings)
 

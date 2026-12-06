@@ -18,6 +18,26 @@ SEATS = {
 }
 
 
+def has_climate_settings(settings) -> bool:
+    """Recognize a settings document, including a partial set of preferences."""
+    return isinstance(settings, dict) and not settings.keys().isdisjoint(
+        (
+            "settingsOn",
+            "isCustomerSettings",
+            "temperature",
+            "temperatureUnit",
+            "minTemp",
+            "maxTemp",
+            "tempInterval",
+            "acOperations",
+            "extendedRuntime",
+            "airFlowVolume",
+            "minAirFlow",
+            "maxAirFlow",
+        )
+    )
+
+
 def climate_parameters(settings: dict, category: str) -> dict:
     for operation in settings.get("acOperations") or []:
         if (

@@ -399,14 +399,21 @@ class TestClimateControls:
         for name in ("Climate Fan Speed", "Climate Airflow", "Use Climate Settings"):
             assert controls.state(name).state == "unavailable"
 
-    async def test_missing_climate_response_is_an_operational_error(self, controls):
+    @pytest.mark.parametrize(
+        "response", [{}, {"status": {"messages": [{"description": "No settings"}]}}]
+    )
+    async def test_missing_settings_preserve_preferences_and_prevent_a_write(
+        self, controls, response
+    ):
         cloud = controls.cloud
         cloud.get_climate_settings.side_effect = None
-        cloud.get_climate_settings.return_value = {}
+        cloud.get_climate_settings.return_value = response
+        await controls.vehicle.update_climate()
+        assert controls.vehicle.climate_settings == SETTINGS
         with pytest.raises(
             HomeAssistantError, match="Toyota did not return climate settings"
         ) as raised:
-            await controls.set_value("Climate Fan Speed", 4)
+            await controls.turn_off("Use Climate Settings")
         assert type(raised.value) is HomeAssistantError
         cloud.update_climate_settings.assert_not_awaited()
 

@@ -75,7 +75,13 @@ class TirePressureTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(requested, client.get_tire_pressure.await_count == 1)
 
     async def test_an_unusable_response_keeps_the_last_one_read(self):
-        responses = [deepcopy(TIRES), None, {}, {**TIRES, "vin": "OTHERVIN"}]
+        responses = [
+            deepcopy(TIRES),
+            None,
+            {},
+            {**TIRES, "vin": "OTHERVIN"},
+            {"status": {"messages": [{"description": "No tire data"}]}},
+        ]
         vehicle = make_vehicle(
             types.SimpleNamespace(get_tire_pressure=AsyncMock(side_effect=responses))
         )
