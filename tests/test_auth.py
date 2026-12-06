@@ -719,8 +719,9 @@ class TestAuthFlow:
         # The reload sets the entry up.
         setup_entry.assert_awaited_once_with(hass, entry)
 
-    async def test_reauth_updates_original_entry_when_account_email_changes(
-        self, hass, auth, setup_entry
+    @pytest.mark.parametrize("source", ["user", "reauth"])
+    async def test_sign_in_updates_original_entry_when_account_email_changes(
+        self, hass, auth, setup_entry, source
     ):
         entry = MockConfigEntry(
             domain=DOMAIN,
@@ -737,7 +738,8 @@ class TestAuthFlow:
         auth.get_tokens = lambda: {"guid": "same-account", "access_token": "new"}
         auth.authorize.return_value = "code"
 
-        result = await self.sign_in(hass, await entry.start_reauth_flow(hass))
+        initial = await entry.start_reauth_flow(hass) if source == "reauth" else None
+        result = await self.sign_in(hass, initial)
 
         assert result["reason"] == "reauth_successful"
         assert hass.config_entries.async_entries(DOMAIN) == [entry]
@@ -762,10 +764,24 @@ class TestAuthFlow:
 
         result = await self.sign_in(hass, await entry.start_reauth_flow(hass))
 
-        assert result["reason"] == "reauth_wrong_account"
+        assert (result["step_id"], result["errors"]) == ("user", {"base": "reauth_wrong_account"})
         assert hass.config_entries.async_entries(DOMAIN) == [entry]
         assert entry.data == {"email": "owner@example.com", "tokens": {"guid": "original-account"}}
         setup_entry.assert_not_awaited()
+        auth.get_tokens = lambda: {"guid": "original-account", "access_token": "new"}
+        result = await self.sign_in(hass, result)
+        assert result["reason"] == "reauth_successful"
+        assert entry.data["tokens"]["access_token"] == "new"
+
+    async def test_setup_keeps_separate_accounts_with_a_reused_email(self, hass, auth):
+        entry = account_entry(data={"tokens": {"guid": "previous-account"}})
+        entry.add_to_hass(hass)
+        auth.get_tokens = lambda: {"guid": "new-account"}
+        auth.authorize.return_value = "code"
+        result = await self.sign_in(hass)
+        assert result["type"] is FlowResultType.CREATE_ENTRY
+        assert result["result"].unique_id == f"{DOMAIN}:new-account"
+        assert entry.data["tokens"] == {"guid": "previous-account"}
 
     async def test_reauth_email_fallback_is_case_insensitive(self, hass, auth, setup_entry):
         entry = MockConfigEntry(

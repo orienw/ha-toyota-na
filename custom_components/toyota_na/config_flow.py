@@ -131,27 +131,47 @@ class ToyotaNAConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         }
 
     async def async_create_or_update_entry(self, data):
+        guid = data["tokens"].get("guid")
         if self.source == config_entries.SOURCE_REAUTH:
             entry = self._get_reauth_entry()
-            guid = entry.data.get("tokens", {}).get("guid")
+            saved_guid = entry.data.get("tokens", {}).get("guid")
             same_account = (
-                guid == data["tokens"].get("guid")
-                if guid
+                guid == saved_guid
+                if saved_guid
                 else entry.data["email"].casefold() == data["email"].casefold()
             )
             if not same_account:
-                return self.async_abort(reason="reauth_wrong_account")
-            entry_data = {**entry.data, **data}
-            entry_data.pop("password", None)
-            return self.async_update_reload_and_abort(entry, data=entry_data)
-        existing_entry = await self.async_set_unique_id(f"{DOMAIN}:{data['email']}")
-        if existing_entry:
-            entry_data = {**existing_entry.data, **data}
-            entry_data.pop("password", None)
-            self.hass.config_entries.async_update_entry(existing_entry, data=entry_data)
-            await self.hass.config_entries.async_reload(existing_entry.entry_id)
-            return self.async_abort(reason="reauth_successful")
-        return self.async_create_entry(title=data["email"], data=data)
+                return await self._async_user_step(None, {"base": "reauth_wrong_account"})
+        else:
+            entries = self._async_current_entries()
+            entry = next(
+                (
+                    item
+                    for item in entries
+                    if guid and item.data.get("tokens", {}).get("guid") == guid
+                ),
+                None,
+            )
+            if entry is None:
+                # Entries saved before the GUID was available can still match by email.
+                entry = next(
+                    (
+                        item
+                        for item in entries
+                        if not item.data.get("tokens", {}).get("guid")
+                        and item.data.get("email", "").casefold() == data["email"].casefold()
+                    ),
+                    None,
+                )
+            if entry is None:
+                entry = await self.async_set_unique_id(f"{DOMAIN}:{guid or data['email']}")
+            if entry is None:
+                return self.async_create_entry(title=data["email"], data=data)
+        entry_data = {**entry.data, **data}
+        entry_data.pop("password", None)
+        return self.async_update_reload_and_abort(
+            entry, data=entry_data, reason="reauth_successful"
+        )
 
     async def async_step_reauth(self, data):
         return await self.async_step_user()
