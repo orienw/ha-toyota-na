@@ -831,6 +831,7 @@ class TestAuthFlow:
             data={"email": "OWNER@EXAMPLE.COM", "tokens": {}},
         )
         entry.add_to_hass(hass)
+        auth.get_tokens = lambda: {"guid": "account", "access_token": "token"}
         auth.authorize.return_value = "code"
 
         initial = await entry.start_reauth_flow(hass) if source == "reauth" else None
@@ -838,7 +839,8 @@ class TestAuthFlow:
 
         assert result["reason"] == "reauth_successful"
         assert hass.config_entries.async_entries(DOMAIN) == [entry]
-        assert entry.data["tokens"] == {"access_token": "token"}
+        # The entry gains the account ID, so later sign-ins match on that.
+        assert entry.data["tokens"] == {"guid": "account", "access_token": "token"}
         setup_entry.assert_awaited_once_with(hass, entry)
 
     async def test_setup_removes_saved_password_even_when_tokens_are_expired(self, hass, caplog):
