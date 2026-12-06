@@ -214,10 +214,10 @@ A few sensor details:
 * **Plug Status**, **Connector Status**, and **Remote Access** map Toyota's
   codes to readable states. Unrecognized values report `Unknown` with Toyota's
   original value preserved in the `raw_value` attribute.
-* The remaining charge times, charging rate, and charge type return to
-  `Unknown` when charging ends. Battery and gasoline power supply times do
-  the same when external power supply ends. Toyota can also clear an estimate
-  during a session.
+* The remaining charge times and charging rate return to `Unknown` when
+  charging ends. Battery and gasoline power supply times do the same when
+  external power supply ends. Toyota can also clear an estimate during a
+  session.
 * Unplugging the vehicle clears **Charging Status**.
 
 ### Controls

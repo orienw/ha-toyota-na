@@ -1026,11 +1026,11 @@ class ToyotaVehicle:
             return
         self._store_opening(VehicleFeatures.ChargingStatus, not charging, None, observed_at)
         if not charging:
+            # Toyota keeps reporting a charge type between sessions, so it is not cleared here.
             for feature in (
                 VehicleFeatures.RemainingChargeTime,
                 VehicleFeatures.RemainingChargeTimeTo80,
                 VehicleFeatures.ChargingRate,
-                VehicleFeatures.ChargeType,
             ):
                 self._store_numeric(feature, None, observed_at=observed_at, clear_if_none=True)
         if unplugged or str(state).lower() not in (

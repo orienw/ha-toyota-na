@@ -84,12 +84,13 @@ async def test_session_sensors_follow_dated_readings_ends_and_partial_pushes(has
     assert states() == [*active[:2], "unknown", "unknown", "unknown", active[5]]
 
     report(4, charging={**charge, "chargingState": "external_power_active"}, battery=supply)
-    assert states() == ["unknown"] * 4 + active[4:]
+    # Toyota reports a charge type between sessions, so only the estimates clear.
+    assert states() == ["unknown"] * 3 + active[3:]
     report(5, charging={"chargingState": "charging", **charge})
     assert states() == active[:4] + ["unknown"] * 2
     report(7, charging={"connector": {"plugStatus": "unplugged"}})
     report(6, charging=charge, battery=supply, gasoline=supply)
-    assert states() == ["unknown"] * 6
+    assert states() == ["unknown"] * 3 + [active[3]] + ["unknown"] * 2
     report(8, charging=charge, battery=supply, gasoline=supply)
     assert states() == active
     report(
@@ -97,10 +98,10 @@ async def test_session_sensors_follow_dated_readings_ends_and_partial_pushes(has
         battery={**supply, "lastUpdateDateTime": "2026-09-14T12:11:00Z"},
         charging={"connector": {"status": "disconnected", "plugStatus": "plugged_in"}},
     )
-    assert states() == ["unknown"] * 4 + [active[4], "unknown"]
+    assert states() == ["unknown"] * 3 + [active[3], active[4], "unknown"]
 
 
-def test_rest_charge_readings_clear_on_explicit_null_and_completion():
+def test_rest_charge_time_clears_on_explicit_null_and_completion():
     vehicle = make_17cy_vehicle()
 
     def report(minute, **charge_info):
@@ -122,9 +123,9 @@ def test_rest_charge_readings_clear_on_explicit_null_and_completion():
     report(1, remainingChargeTime=25, chargeType=1, plugStatus=40)
     report(2, remainingChargeTime=None)
     assert values() == [None, 1]
-    report(4, plugStatus=45)
+    report(4, plugStatus=45, chargeType=15)
     report(3, remainingChargeTime=10, chargeType=1, plugStatus=40)
-    assert values() == [None, None]
+    assert values() == [None, 15]
 
 
 @pytest.mark.parametrize("section", ["Back window", "Glass Hatch"])
