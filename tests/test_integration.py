@@ -14,6 +14,7 @@ from homeassistant.const import UnitOfLength
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.service import async_get_all_descriptions
 from homeassistant.util import dt as dt_util
 from homeassistant.util.unit_conversion import DistanceConverter
 
@@ -292,6 +293,14 @@ async def test_service_finds_the_vehicle_through_its_device(hass, loaded):
     # Only this vehicle's cached status is re-read after the command.
     assert client.get_user_vehicle_list.await_count == 1
     assert read_status.await_count == 3
+
+
+async def test_registered_actions_have_names_in_the_action_picker(hass, loaded):
+    actions = (await async_get_all_descriptions(hass))[DOMAIN]
+    assert set(actions) == set(hass.services.async_services()[DOMAIN])
+    assert all(action["name"] and action["description"] for action in actions.values())
+    assert actions["door_lock"]["name"] == "Lock doors"
+    assert actions["refresh"]["name"] == "Refresh status"
 
 
 async def test_sign_in_with_a_one_time_code_creates_the_account(hass):

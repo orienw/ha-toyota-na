@@ -1,9 +1,8 @@
 engine_start:
-  description: Remote start your Toyota vehicle.
+  name: Remote start
+  description: Start the engine or climate system remotely.
   fields:
     vehicle:
-      description:
-        Device (vehicle) you wish to start.
       required: true
       selector:
         device:
@@ -36,78 +35,71 @@ charge_stop:
         device:
           integration: toyota_na
 engine_stop:
-  description: Remote stop your Toyota vehicle.
+  name: Remote stop
+  description: Stop the remotely started engine or climate system.
   fields:
     vehicle:
-      description:
-        Device (vehicle) you wish to stop.
       required: true
       selector:
         device:
           integration: toyota_na
 hazards_on:
-  description: Hazards on your Toyota vehicle.
+  name: Turn on hazard lights
+  description: Turn on the vehicle's hazard lights.
   fields:
     vehicle:
-      description:
-        Device (vehicle) you wish to turn on hazard lights for.
       required: true
       selector:
         device:
           integration: toyota_na
 hazards_off:
-  description: Hazards off your Toyota vehicle.
+  name: Turn off hazard lights
+  description: Turn off the vehicle's hazard lights.
   fields:
     vehicle:
-      description:
-        Device (vehicle) you wish to turn off hazard lights for.
       required: true
       selector:
         device:
           integration: toyota_na
 find_vehicle:
-  description: Ask a supported Toyota or Lexus vehicle to identify its location.
+  name: Find vehicle
+  description: Ask a supported vehicle to identify its location.
   fields:
     vehicle:
-      description:
-        Device (vehicle) you wish to find.
       required: true
       selector:
         device:
           integration: toyota_na
 door_lock:
-  description: Lock your Toyota vehicle.
+  name: Lock doors
+  description: Lock the vehicle's doors.
   fields:
     vehicle:
-      description:
-        Device (vehicle) you wish to lock.
       required: true
       selector:
         device:
           integration: toyota_na
 door_unlock:
-  description: Unlock your Toyota vehicle.
+  name: Unlock doors
+  description: Unlock the vehicle's doors.
   fields:
     vehicle:
-      description:
-        Device (vehicle) you wish to unlock.
       required: true
       selector:
         device:
           integration: toyota_na
 refresh:
-  description: Refresh data for your Toyota vehicle.
+  name: Refresh status
+  description: Ask the vehicle to send its latest status to Toyota.
   fields:
     vehicle:
-      description:
-        Device (vehicle) you wish to refresh data for.
       required: true
       selector:
         device:
           integration: toyota_na
 
 sound_horn:
-  name: Sound Horn
+  name: Sound horn
   description: Sound the vehicle's horn.
   fields:
     vehicle:
@@ -117,7 +109,7 @@ sound_horn:
           integration: toyota_na
 
 headlights_on:
-  name: Turn On Headlights
+  name: Turn on headlights
   description: Turn on the vehicle's headlights.
   fields:
     vehicle:
@@ -127,7 +119,7 @@ headlights_on:
           integration: toyota_na
 
 sound_buzzer:
-  name: Sound Buzzer
+  name: Sound buzzer
   description: Sound the vehicle's buzzer.
   fields:
     vehicle:
@@ -137,7 +129,7 @@ sound_buzzer:
           integration: toyota_na
 
 trunk_lock:
-  name: Lock Cargo Door
+  name: Lock cargo door
   description: Lock the trunk, hatch, or tailgate when supported.
   fields:
     vehicle:
@@ -147,7 +139,7 @@ trunk_lock:
           integration: toyota_na
 
 trunk_unlock:
-  name: Unlock Cargo Door
+  name: Unlock cargo door
   description: Unlock the trunk, hatch, or tailgate when supported.
   fields:
     vehicle:
@@ -157,7 +149,7 @@ trunk_unlock:
           integration: toyota_na
 
 windows_open:
-  name: Open Windows
+  name: Open windows
   description: Open the vehicle's power windows when supported.
   fields:
     vehicle:
@@ -167,7 +159,7 @@ windows_open:
           integration: toyota_na
 
 windows_close:
-  name: Close Windows
+  name: Close windows
   description: Close the vehicle's power windows when supported.
   fields:
     vehicle:
@@ -177,7 +169,7 @@ windows_close:
           integration: toyota_na
 
 moonroof_close:
-  name: Close Sunroof
+  name: Close sunroof
   description: Close the vehicle's sunroof when supported.
   fields:
     vehicle:
