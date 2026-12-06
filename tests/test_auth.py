@@ -566,8 +566,9 @@ class TestAuthFlow:
         assert result["errors"] == {"base": "otp_not_logged_in"}
         auth.request_tokens.assert_not_awaited()
 
+        # A pasted code can carry spaces or a line break.
         result = await hass.config_entries.flow.async_configure(
-            result["flow_id"], {"code": "correct"}
+            result["flow_id"], {"code": " correct\n"}
         )
         await hass.async_block_till_done()
 
@@ -587,8 +588,9 @@ class TestAuthFlow:
         auth.authorize.side_effect = [{"callbacks": []}, {"callbacks": []}, "authorization"]
         otp = await self.sign_in(hass, initial)
         flow_id = otp["flow_id"]
-        blank = await hass.config_entries.flow.async_configure(flow_id, {})
-        assert (blank["step_id"], blank["errors"]) == ("otp", {"code": "code_required"})
+        for no_code in ({}, {"code": "   "}):
+            blank = await hass.config_entries.flow.async_configure(flow_id, no_code)
+            assert (blank["step_id"], blank["errors"]) == ("otp", {"code": "code_required"})
         restart = await hass.config_entries.flow.async_configure(flow_id, {"start_over": True})
         assert restart["step_id"] == "user"
         auth.authorize.assert_awaited_once_with("owner", "password")
@@ -603,6 +605,15 @@ class TestAuthFlow:
         else:
             assert result["type"] is FlowResultType.CREATE_ENTRY
         auth.request_tokens.assert_awaited_once_with("authorization")
+
+    async def test_starting_over_discards_a_typed_code(self, hass, auth):
+        auth.authorize.return_value = {"callbacks": []}
+        otp = await self.sign_in(hass)
+        restart = await hass.config_entries.flow.async_configure(
+            otp["flow_id"], {"code": "123456", "start_over": True}
+        )
+        assert restart["step_id"] == "user"
+        auth.authorize.assert_awaited_once_with("owner", "password")
 
     @pytest.mark.parametrize("source", ["user", "reauth"])
     @pytest.mark.parametrize("after_otp", [False, True])
@@ -811,7 +822,8 @@ class TestAuthFlow:
         assert result["result"].unique_id == f"{DOMAIN}:new-account"
         assert entry.data["tokens"] == {"guid": "previous-account"}
 
-    async def test_reauth_email_fallback_is_case_insensitive(self, hass, auth, setup_entry):
+    @pytest.mark.parametrize("source", ["user", "reauth"])
+    async def test_email_fallback_is_case_insensitive(self, hass, auth, setup_entry, source):
         entry = MockConfigEntry(
             domain=DOMAIN,
             title="OWNER@EXAMPLE.COM",
@@ -821,9 +833,11 @@ class TestAuthFlow:
         entry.add_to_hass(hass)
         auth.authorize.return_value = "code"
 
-        result = await self.sign_in(hass, await entry.start_reauth_flow(hass))
+        initial = await entry.start_reauth_flow(hass) if source == "reauth" else None
+        result = await self.sign_in(hass, initial)
 
         assert result["reason"] == "reauth_successful"
+        assert hass.config_entries.async_entries(DOMAIN) == [entry]
         assert entry.data["tokens"] == {"access_token": "token"}
         setup_entry.assert_awaited_once_with(hass, entry)
 

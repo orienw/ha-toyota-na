@@ -77,12 +77,13 @@ class ToyotaNAConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         errors = {}
         if user_input is not None and user_input.get("start_over"):
             return await self.async_step_user()
-        if user_input is not None and user_input.get("code", "").strip():
+        code = user_input.get("code", "").strip() if user_input is not None else ""
+        if code:
             try:
                 authorization = await self.client.auth.authorize(
                     self.user_info["username"],
                     self.user_info["password"],
-                    user_input["code"],
+                    code,
                 )
                 data = await self.async_get_entry_data(self.client, authorization)
                 return await self.async_create_or_update_entry(data)
