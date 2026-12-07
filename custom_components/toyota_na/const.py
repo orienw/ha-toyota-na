@@ -327,6 +327,8 @@ BINARY_SENSORS = [
 
 PLUG_STATES = {
     "12": "unplugged",
+    # Reported briefly after plugging in, before charging starts.
+    "32": "plugged_in",
     "36": "waiting",
     "40": "charging",
     "45": "charge_complete",

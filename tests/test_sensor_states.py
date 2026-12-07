@@ -63,6 +63,7 @@ async def test_plug_states_cover_legacy_and_appsync_values(hass, sensors, subtes
     _, ids, update = sensors
     for raw, expected in (
         (12, "unplugged"),
+        (32, "plugged_in"),
         (36, "waiting"),
         (40, "charging"),
         (45, "charge_complete"),
