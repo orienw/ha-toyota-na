@@ -103,6 +103,20 @@ class VehicleHealthReadTests(unittest.IsolatedAsyncioTestCase):
             (REPORT, STATUS, CAMPAIGNS),
         )
 
+    async def test_a_read_that_has_answered_waits_the_hour_after_failing(self):
+        client = health_client()
+        vehicle = make_vehicle(client)
+        with patch.object(vehicle_module.time, "monotonic", return_value=1000.0):
+            await vehicle.update_health()
+        client.get_vehicle_health_report.side_effect = TimeoutError()
+        client.get_vehicle_health_status.return_value = {}
+        for now, reads in ((4600.0, 2), (5200.0, 2), (8199.0, 2), (8200.0, 3)):
+            with patch.object(vehicle_module.time, "monotonic", return_value=now):
+                await vehicle.update_health()
+            self.assertEqual(client.get_vehicle_health_report.await_count, reads)
+            self.assertEqual(client.get_vehicle_health_status.await_count, reads)
+        self.assertEqual((vehicle.health["report"], vehicle.health["status"]), (REPORT, STATUS))
+
     async def test_reads_retry_each_poll_until_they_first_answer(self):
         client = health_client(
             get_vehicle_health_report=AsyncMock(side_effect=[TimeoutError(), {}, REPORT, REPORT]),

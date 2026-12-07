@@ -1612,7 +1612,8 @@ class ToyotaVehicle:
     async def update_health(self) -> None:
         """Read vehicle health behind the app's feature gates.
 
-        Each response is read every poll until it answers, then hourly.
+        Each response is read every poll until it first answers, then hourly even when a
+        read fails.
         """
         now = time.monotonic()
         read_at = self._health_read_at
@@ -1654,11 +1655,13 @@ class ToyotaVehicle:
                 raise
             except Exception as e:
                 _LOGGER.debug("Error fetching vehicle health %s: %s", key, e)
-                continue
+                response = None
             # An empty report is a failed read; an empty campaign list means none.
             if isinstance(response, shape) and (response or shape is list):
                 self._health[key] = response
-                read_at[key] = now
+            elif key not in read_at:
+                continue
+            read_at[key] = now
 
     @property
     def tire_pressure(self):
