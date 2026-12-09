@@ -364,6 +364,18 @@ class EngineStatusTests(unittest.IsolatedAsyncioTestCase):
                     vehicle._parse_engine_status({"status": status})
                     self.assertTrue(vehicle.features[VehicleFeatures.RemoteStartStatus].on)
 
+    def test_legacy_engine_status_2_reports_stopped(self):
+        vehicle = make_17cy_vehicle()
+        for status in ("2", 2):
+            with self.subTest(status=status):
+                vehicle._parse_engine_status({"status": "1"})
+                vehicle._parse_engine_status({"status": status})
+                self.assertFalse(vehicle.features[VehicleFeatures.RemoteStartStatus].on)
+
+        vehicle = make_vehicle()
+        vehicle._parse_engine_status({"status": "2"})
+        self.assertNotIn(VehicleFeatures.RemoteStartStatus, vehicle.features)
+
     async def test_poll_uses_generation_specific_engine_status(self):
         for generation in (ApiVehicleGeneration.MM21, ApiVehicleGeneration.CY17PLUS):
             with self.subTest(generation=generation):

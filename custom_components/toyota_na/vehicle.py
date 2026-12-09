@@ -1073,7 +1073,11 @@ class ToyotaVehicle:
     def _parse_engine_status(self, engine_status: dict) -> None:
         if not engine_status or "status" not in engine_status:
             return
-        running = normalize_engine_state(engine_status["status"])
+        status = engine_status["status"]
+        running = normalize_engine_state(status)
+        # The legacy endpoint reports a stopped engine as "2".
+        if running is None and str(status) == "2" and self._transport.engine_transport == "legacy":
+            running = False
         if running is None:
             return
         # REST engine-status "date" is the engine start time, not the status observation time.
