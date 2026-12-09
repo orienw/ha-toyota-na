@@ -55,6 +55,26 @@ class VehicleMetadataTests(unittest.TestCase):
         vehicle._remote_capabilities = {"hazardCapable": None}
         self.assertTrue(vehicle.supports_command(RemoteRequestCommand.HazardsOn))
 
+    def test_engine_commands_follow_remote_engine_start_stop(self):
+        directional_off = {"estartEnabled": False, "estopEnabled": False}
+        for remote, extended, supported in (
+            ({"estartStopCapable": True, **directional_off}, {"remoteEngineStartStop": True}, True),
+            ({"estartStopCapable": True}, {"remoteEngineStartStop": False}, False),
+            ({"estartStopCapable": False}, {"remoteEngineStartStop": True}, True),
+            ({"estartStopCapable": True, **directional_off}, {}, True),
+            ({"estartStopCapable": False, "estartEnabled": True}, {}, False),
+        ):
+            for make in (make_vehicle, make_17cy_vehicle):
+                with self.subTest(make=make.__name__, remote=remote, extended=extended):
+                    vehicle = make()
+                    vehicle._remote_capabilities = remote
+                    vehicle._extended_capabilities = extended
+                    for command in (
+                        RemoteRequestCommand.EngineStart,
+                        RemoteRequestCommand.EngineStop,
+                    ):
+                        self.assertEqual(vehicle.supports_command(command), supported)
+
     def test_vehicle_finder_requires_explicit_capability_and_transport(self):
         vehicle = make_vehicle()
         vehicle._remote_capabilities = {}

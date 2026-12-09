@@ -238,16 +238,8 @@ class ToyotaVehicle:
             "dlockUnlockCapable",
             "doorLockUnlockCapable",
         ),
-        RemoteRequestCommand.EngineStart: (
-            "estartEnabled",
-            "estartStopCapable",
-            "remoteEngineStartStop",
-        ),
-        RemoteRequestCommand.EngineStop: (
-            "estopEnabled",
-            "estartStopCapable",
-            "remoteEngineStartStop",
-        ),
+        RemoteRequestCommand.EngineStart: ("remoteEngineStartStop", "estartStopCapable"),
+        RemoteRequestCommand.EngineStop: ("remoteEngineStartStop", "estartStopCapable"),
         RemoteRequestCommand.HazardsOn: ("hazardCapable",),
         RemoteRequestCommand.HazardsOff: ("hazardCapable",),
         RemoteRequestCommand.VehicleFinder: (
