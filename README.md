@@ -356,3 +356,12 @@ coordinates are automatically redacted).
   [discussion thread](https://github.com/DurgNomis-drol/mytoyota/issues/7)
 * [@visualage](https://github.com/visualage) for figuring out headless
   authentication
+
+## License
+
+Code [@orienw](https://github.com/orienw) wrote for this fork is available
+under the MIT License, as described in
+[LICENSE](https://github.com/orienw/ha-toyota-na/blob/main/custom_components/toyota_na/LICENSE).
+Code from upstream contributors keeps its original terms. Portions derived from
+toyota-na are covered by
+[NOTICE](https://github.com/orienw/ha-toyota-na/blob/main/custom_components/toyota_na/NOTICE).
