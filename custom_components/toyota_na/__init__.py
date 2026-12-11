@@ -411,9 +411,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ToyotaConfigEntry) -> bo
         def handle_vehicle_status(vin: str, status: dict) -> None:
             vehicles = coordinator.data or []
             vehicle = next((item for item in vehicles if item.vin == vin), None)
-            if vehicle is None or not hasattr(vehicle, "apply_graphql_status"):
+            if vehicle is None or not hasattr(vehicle, "apply_pushed_status"):
                 return
-            if vehicle.apply_graphql_status(status):
+            if vehicle.apply_pushed_status(status):
                 # Vehicle pushes must not postpone account-only reads.
                 coordinator.async_update_listeners()
 

@@ -51,6 +51,61 @@ async def test_appsync_vehicle_reads_and_follows_live_updates(hass, toyota):
     assert odometer(hass, APPSYNC_EV) == "20000"
 
 
+async def test_an_engine_push_is_not_replayed_after_rest_reports_it_stopped(hass, toyota):
+    cloud, entry = await toyota([REST_GAS])
+    vin = REST_GAS["vin"]
+    engine = entity_id(hass, "binary_sensor", f"{vin}.Remote Start")
+    assert hass.states.get(engine).state == "off"
+
+    cloud.push_status(
+        vin,
+        {
+            "vin": vin,
+            "lastUpdateDateTime": "2026-09-15T13:00:00Z",
+            "vehicleState": {"engine": {"running": True}},
+        },
+    )
+    await hass.async_block_till_done()
+    assert hass.states.get(engine).state == "on"
+
+    cloud.engine_status[vin] = payloads.engine_status(1)
+    await poll(hass, entry)
+    assert hass.states.get(engine).state == "off"
+    cloud.engine_status[vin] = None
+    await poll(hass, entry)
+    assert hass.states.get(engine).state == "off"
+
+
+async def test_a_lock_push_is_not_replayed_over_a_read_with_the_same_timestamp(hass, toyota):
+    cloud, entry = await toyota([APPSYNC_GAS])
+    vin = APPSYNC_GAS["vin"]
+    lock = entity_id(hass, "binary_sensor", f"{vin}.Front Driver Door Lock")
+    assert hass.states.get(lock).state == "off"
+
+    updated = "2026-09-15T13:00:00Z"
+    cloud.push_status(
+        vin,
+        {
+            "vin": vin,
+            "vehicleState": {
+                "lastUpdateDateTime": updated,
+                "doors": {"driverSide": {"lock": {"status": "unlock"}}},
+            },
+        },
+    )
+    await hass.async_block_till_done()
+    assert hass.states.get(lock).state == "on"
+
+    status = payloads.graphql_status(0, vin)
+    status["vehicleState"]["lastUpdateDateTime"] = updated
+    cloud.graphql_status[vin] = status
+    await poll(hass, entry)
+    assert hass.states.get(lock).state == "off"
+    cloud.graphql_status[vin] = None
+    await poll(hass, entry)
+    assert hass.states.get(lock).state == "off"
+
+
 async def test_rest_vehicle_reads_into_entities(hass, toyota):
     cloud, entry = await toyota([REST_GAS])
     assert odometer(hass, REST_GAS) == "12345"

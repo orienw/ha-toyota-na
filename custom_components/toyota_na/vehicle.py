@@ -383,6 +383,7 @@ class ToyotaVehicle:
         self._notifications = None
         self._feature_timestamps: dict[tuple, datetime] = {}
         self._status_openings: set[VehicleFeatures] = set()
+        self._pushed_status: dict | None = None
 
     def update_metadata(
         self,
@@ -711,9 +712,11 @@ class ToyotaVehicle:
 
         if self._transport.appsync_push and ws_handler is not None:
             try:
-                # Cached push data fills gaps. The polled source below wins when
-                # neither response has timestamps.
-                self.apply_graphql_status(ws_handler.get_cached_status(self._vin))
+                # A push this vehicle has not applied yet fills gaps. The polled source
+                # below wins when neither response has timestamps.
+                status = ws_handler.get_cached_status(self._vin)
+                if status is not self._pushed_status:
+                    self.apply_pushed_status(status)
             except AuthError:
                 raise
             except Exception as e:
@@ -1156,6 +1159,11 @@ class ToyotaVehicle:
 
         for feature, (closed, locked) in self._rest_openings(categories).items():
             self._store_opening(feature, closed, locked, observed_at, from_status=True)
+
+    def apply_pushed_status(self, status: dict) -> bool:
+        """Apply a live status push once, so later polls don't replay it over newer reads."""
+        self._pushed_status = status
+        return self.apply_graphql_status(status)
 
     def apply_graphql_status(self, status: dict) -> bool:
         """Apply a pushed or polled AppSync status to this vehicle."""

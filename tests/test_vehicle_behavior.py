@@ -2214,6 +2214,42 @@ class ClientMetadataTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(vehicle.features[VehicleFeatures.FrontDriverWindow].closed)
         self.assertFalse(vehicle.features[VehicleFeatures.FrontPassengerWindow].closed)
 
+    async def test_an_applied_push_is_not_replayed_but_seeds_a_new_vehicle(self):
+        push = {
+            "vin": "TESTVIN",
+            "vehicleState": {"doors": {"driverSide": {"lock": {"status": "lock"}}}},
+        }
+        handler = types.SimpleNamespace(get_cached_status=lambda vin: push)
+        unlocked = {
+            "vehicleStatus": [
+                {
+                    "category": "Driver Side",
+                    "sections": [
+                        {"section": "Door", "values": [{"value": "closed"}, {"value": "unlocked"}]}
+                    ],
+                }
+            ]
+        }
+
+        def client(*statuses):
+            return types.SimpleNamespace(
+                get_telemetry=AsyncMock(return_value={}),
+                get_vehicle_status_21mm=AsyncMock(side_effect=statuses),
+                get_engine_status_21mm=AsyncMock(return_value=None),
+            )
+
+        vehicle = make_vehicle(client(unlocked, None))
+        vehicle.apply_pushed_status(push)
+        self.assertTrue(vehicle.features[VehicleFeatures.FrontDriverDoor].locked)
+
+        for _ in range(2):
+            await vehicle.update(ws_handler=handler)
+            self.assertFalse(vehicle.features[VehicleFeatures.FrontDriverDoor].locked)
+
+        created = make_vehicle(client(None))
+        await created.update(ws_handler=handler)
+        self.assertTrue(created.features[VehicleFeatures.FrontDriverDoor].locked)
+
     async def test_discovery_preserves_metadata_for_common_vehicle_class(self):
         calls = []
         payload = dict(LEXUS_21MM_COUPE, vin="TESTVIN")
