@@ -1020,6 +1020,11 @@ class ToyotaVehicle:
         if charging is None:
             return
         self._store_opening(VehicleFeatures.ChargingStatus, not charging, None, observed_at)
+        if unplugged:
+            # Charging and power supply commands need the vehicle plugged in.
+            self._store_numeric(
+                VehicleFeatures.ChargingState, None, observed_at=observed_at, clear_if_none=True
+            )
         if not charging:
             # Toyota keeps reporting a charge type between sessions, so it is not cleared here.
             for feature in (

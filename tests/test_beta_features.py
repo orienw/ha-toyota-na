@@ -509,6 +509,72 @@ def test_older_charging_observations_cannot_reenable_commands():
     assert not vehicle.supports_command(RemoteRequestCommand.ChargeStart)
 
 
+@pytest.mark.parametrize(
+    "unplug",
+    [{"status": "disconnected"}, {"plugStatus": "unplugged"}],
+    ids=["disconnected", "unplugged"],
+)
+@pytest.mark.parametrize(
+    ("state", "command"),
+    [
+        ("charge_now", RemoteRequestCommand.ChargeStart),
+        ("resume_charging", RemoteRequestCommand.ChargeResume),
+        ("charging", RemoteRequestCommand.ChargeStop),
+        ("external_power_active", RemoteRequestCommand.PowerSupplyStop),
+    ],
+)
+def test_appsync_unplug_ends_charging_commands_until_a_newer_session(state, command, unplug):
+    vehicle = make_24mm_vehicle()
+
+    def report(minute, **charging):
+        vehicle.apply_graphql_status(
+            {
+                "electric": {
+                    "charging": {"lastUpdateDateTime": f"2026-09-14T19:0{minute}:00Z", **charging}
+                }
+            }
+        )
+
+    report(0, chargingState=state, chargeType="AC")
+    assert vehicle.supports_command(command)
+    report(2, connector=unplug)
+    assert not vehicle.supports_command(command)
+    assert vehicle.features[VehicleFeatures.ChargeType].value == "AC"
+    report(1, chargingState=state)
+    assert not vehicle.supports_command(command)
+    report(3, chargingState=state)
+    assert vehicle.supports_command(command)
+    report(2, connector=unplug)
+    assert vehicle.supports_command(command)
+
+
+@pytest.mark.parametrize("unplug", [{"connectorStatus": 2}, {"plugStatus": 12}])
+def test_rest_unplug_ends_charge_now_until_a_newer_session(unplug):
+    vehicle = make_17cy_vehicle()
+
+    def report(minute, **charge_info):
+        vehicle._parse_electric_status(
+            {
+                "vehicleInfo": {
+                    "acquisitionDatetime": f"2026-09-15T07:0{minute}:00Z",
+                    "chargeInfo": charge_info,
+                }
+            }
+        )
+
+    report(0, plugStatus=36, chargeType=1)
+    assert vehicle.supports_command(RemoteRequestCommand.ChargeStart)
+    report(2, **unplug)
+    assert not vehicle.supports_command(RemoteRequestCommand.ChargeStart)
+    assert vehicle.features[VehicleFeatures.ChargeType].value == 1
+    report(1, plugStatus=36)
+    assert not vehicle.supports_command(RemoteRequestCommand.ChargeStart)
+    report(3, plugStatus=36)
+    assert vehicle.supports_command(RemoteRequestCommand.ChargeStart)
+    report(2, **unplug)
+    assert vehicle.supports_command(RemoteRequestCommand.ChargeStart)
+
+
 @pytest.fixture
 def climate():
     client = types.SimpleNamespace(
