@@ -107,6 +107,14 @@ class VehicleFeatures(Enum):
     ParkingLocation = auto()
 
 
+_DOORS = (
+    VehicleFeatures.FrontDriverDoor,
+    VehicleFeatures.FrontPassengerDoor,
+    VehicleFeatures.RearDriverDoor,
+    VehicleFeatures.RearPassengerDoor,
+)
+
+
 @unique
 class RemoteRequestCommand(Enum):
     DoorLock = auto()
@@ -384,6 +392,7 @@ class ToyotaVehicle:
         self._feature_timestamps: dict[tuple, datetime] = {}
         self._status_openings: set[VehicleFeatures] = set()
         self._pushed_status: dict | None = None
+        self._door_lock_readings = 0
 
     def update_metadata(
         self,
@@ -438,15 +447,7 @@ class ToyotaVehicle:
         states = [
             feature.locked
             for key, feature in self.features.items()
-            if key
-            in (
-                VehicleFeatures.FrontDriverDoor,
-                VehicleFeatures.FrontPassengerDoor,
-                VehicleFeatures.RearDriverDoor,
-                VehicleFeatures.RearPassengerDoor,
-            )
-            and isinstance(feature, Opening)
-            and feature.locked is not None
+            if key in _DOORS and isinstance(feature, Opening) and feature.locked is not None
         ]
         return all(states) if states else None
 
@@ -778,7 +779,11 @@ class ToyotaVehicle:
             _LOGGER.debug("Error fetching vehicle health: %s", e)
 
     async def poll_vehicle_status(self) -> bool:
-        """Read cached status for this vehicle, without waking it."""
+        """Read cached status for this vehicle, without waking it.
+
+        Return whether a door lock reading was stored meanwhile, from the reply or a push.
+        """
+        readings = self._door_lock_readings
         status = await fetch_vehicle_status(
             self._client,
             self._transport,
@@ -793,7 +798,7 @@ class ToyotaVehicle:
                 self.apply_graphql_status(status)
             else:
                 self._parse_vehicle_status(status)
-        return bool(status)
+        return self._door_lock_readings != readings
 
     async def poll_engine_status(self) -> bool | None:
         """Read REST engine state without waking the vehicle or replacing a push."""
@@ -966,6 +971,8 @@ class ToyotaVehicle:
 
         if locked is not None and self._accept_observation((feature, "locked"), observed_at):
             merged_locked = locked
+            if feature in _DOORS:
+                self._door_lock_readings += 1
         else:
             merged_locked = current_locked
 

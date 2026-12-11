@@ -91,7 +91,7 @@ async def test_delayed_status_updates_the_lock_without_account_reads_or_wakes(
         ([rest_status(False)] * 3, False, 3),
         ([None, {}, None], True, 3),
         ([RuntimeError("offline"), rest_status(True)], False, 2),
-        ([{"vehicleStatus": []}], True, 1),
+        ([{"vehicleStatus": []}] * 3, True, 3),
     ],
     ids=["already_updated", "still_stale", "empty", "retry_read_failure", "partial_status"],
 )
@@ -109,6 +109,40 @@ async def test_followup_stops_on_the_requested_state_and_caps_cached_reads(
     )
 
     assert read.await_count == expected_reads
+    assert account.get_vehicles.await_count == polls
+
+
+@pytest.mark.parametrize("appsync", [False, True], ids=["rest", "appsync"])
+@pytest.mark.parametrize("reply", ["empty", "hood_only"])
+async def test_followup_keeps_reading_after_a_reply_without_door_locks(
+    hass, setup_vehicles, appsync, reply
+):
+    if appsync:
+        status, getter, make = graphql_status, "graphql_get_vehicle_status", make_24mm_vehicle
+        hood = {"hood": {"position": {"status": "close"}}}
+        no_locks = {"vehicleState": {"doors": {}} if reply == "empty" else hood}
+    else:
+        status, getter, make = rest_status, "get_vehicle_status_21mm", make_vehicle
+        hood = {
+            "category": "Other",
+            "sections": [{"section": "Hood", "values": [{"value": "closed"}]}],
+        }
+        no_locks = {"vehicleStatus": [] if reply == "empty" else [hood]}
+    read = AsyncMock(side_effect=[no_locks, status(False), status(False)])
+    vehicle = make(types.SimpleNamespace(**{getter: read}))
+    if appsync:
+        vehicle.apply_graphql_status(status(True))
+    else:
+        vehicle._parse_vehicle_status(status(True))
+    account = await setup_vehicles([vehicle])
+    polls = account.get_vehicles.await_count
+
+    await refresh_after_command(
+        account.coordinator, vehicle.vin, RemoteRequestCommand.DoorLock, delay=0
+    )
+
+    assert read.await_count == 3
+    assert vehicle.doors_locked is False
     assert account.get_vehicles.await_count == polls
 
 
