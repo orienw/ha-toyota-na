@@ -13,6 +13,7 @@ from homeassistant.core import HomeAssistant, ServiceCall, callback
 from homeassistant.exceptions import (
     ConfigEntryAuthFailed,
     ConfigEntryNotReady,
+    HomeAssistantError,
     ServiceValidationError,
 )
 from homeassistant.helpers import config_validation as cv
@@ -287,6 +288,8 @@ async def async_setup(hass: HomeAssistant, _processed_config) -> bool:
             raise ServiceValidationError(
                 "Vehicle is unavailable. Check that the integration is loaded."
             )
+        if coordinator.reauth_required:
+            raise HomeAssistantError("Sign in to Toyota again.")
 
         vehicle = next(item for item in coordinator.data if item.vin == vin)
         if remote_action in ("set_climate_schedule", "delete_climate_schedule"):

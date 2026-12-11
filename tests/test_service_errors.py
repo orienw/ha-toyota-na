@@ -97,6 +97,40 @@ async def test_service_without_any_loaded_entry_raises_validation_error(hass):
     assert str(raised.value) == "Vehicle is unavailable. Check that the integration is loaded."
 
 
+async def test_named_actions_ask_to_sign_in_again_before_any_request(hass, commands, subtests):
+    vehicle, account, lock, _ = commands
+    device_id = er.async_get(hass).async_get(lock).device_id
+    account.coordinator.handle_auth_error(TokenExpired())
+    await hass.async_block_till_done()
+
+    for service in hass.services.async_services_for_domain(DOMAIN):
+        with subtests.test(service=service):
+            with pytest.raises(HomeAssistantError) as raised:
+                await hass.services.async_call(
+                    DOMAIN, service, {"vehicle": device_id}, blocking=True
+                )
+            assert type(raised.value) is HomeAssistantError
+            assert str(raised.value) == "Sign in to Toyota again."
+
+    assert vehicle.sent == []
+    assert vehicle.refresh_requests == 0
+
+
+async def test_named_actions_still_run_after_a_failed_poll(hass, commands):
+    vehicle, account, lock, _ = commands
+    device_id = er.async_get(hass).async_get(lock).device_id
+    account.get_vehicles.side_effect = RuntimeError("offline")
+    await account.coordinator.async_refresh()
+    assert not account.coordinator.last_update_success
+
+    await hass.services.async_call(DOMAIN, "door_lock", {"vehicle": device_id}, blocking=True)
+    await hass.services.async_call(DOMAIN, "refresh", {"vehicle": device_id}, blocking=True)
+    await hass.async_block_till_done()
+
+    assert vehicle.sent == [RemoteRequestCommand.DoorLock]
+    assert vehicle.refresh_requests == 1
+
+
 async def test_service_rejects_unknown_extra_fields(hass, commands):
     vehicle, _, lock, _ = commands
     device_id = er.async_get(hass).async_get(lock).device_id
