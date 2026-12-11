@@ -331,6 +331,35 @@ async def test_disabled_charging_controls_preserve_returned_readings(hass, setup
     assert hass.states.get(entity_id(hass, "sensor", "TESTVIN24.Charge Target")).state == "80"
 
 
+async def test_explicitly_unknown_target_clears_the_charge_target_like_its_select(
+    hass, setup_vehicles
+):
+    unreported = make_24mm_vehicle()
+    unreported.apply_graphql_status(status({"chargeSettings": {"targetLimit": {"value": None}}}))
+    assert VehicleFeatures.ChargeTargetLimit not in unreported.features
+
+    vehicle = make_24mm_vehicle()
+    vehicle.apply_graphql_status(status())
+    account = await setup_vehicles([vehicle])
+    sensor = entity_id(hass, "sensor", "TESTVIN24.Charge Target")
+    select = select_id(hass, "targetLimit")
+
+    async def report(minute, settings):
+        charging = {
+            "lastUpdateDateTime": f"2026-09-14T12:0{minute}:00Z",
+            "chargeSettings": settings,
+        }
+        vehicle.apply_graphql_status(status(charging))
+        await push(hass, account)
+        return hass.states.get(sensor).state, hass.states.get(select).state
+
+    assert await report(2, {"targetLimit": {"value": None, "unit": "%"}}) == ("unknown", "unknown")
+    assert await report(1, {"targetLimit": {"value": "90", "unit": "%"}}) == ("unknown", "unknown")
+    assert await report(3, {"targetLimit": {"value": "90", "unit": "%"}}) == ("90", "90%")
+    for settings in ({}, {"targetLimit": None}, None):
+        assert await report(4, settings) == ("90", "90%")
+
+
 async def test_failure_does_not_optimistically_change_setting():
     client = types.SimpleNamespace(
         graphql_get_vehicle_status=AsyncMock(return_value=status()),

@@ -1464,6 +1464,7 @@ class ToyotaVehicle:
             target.get("value"),
             target.get("unit") or "%",
             settings_observed_at,
+            clear_if_none="value" in target,
         )
 
         connector = charging.get("connector") or {}
