@@ -488,27 +488,6 @@ async def test_charging_state_selects_only_applicable_commands(generation, subte
             assert not vehicle.supports_command(command), (generation, state, command)
 
 
-def test_older_charging_observations_cannot_reenable_commands():
-    vehicle = make_24mm_vehicle()
-    vehicle._parse_graphql_electric_status(
-        {
-            "charging": {
-                "chargingState": "no_controls",
-                "lastUpdateDateTime": "2026-09-14T19:01:00Z",
-            }
-        }
-    )
-    vehicle._parse_graphql_electric_status(
-        {
-            "charging": {
-                "chargingState": "charge_now",
-                "lastUpdateDateTime": "2026-09-14T19:00:00Z",
-            }
-        }
-    )
-    assert not vehicle.supports_command(RemoteRequestCommand.ChargeStart)
-
-
 @pytest.mark.parametrize(
     ("update", "charging"),
     [

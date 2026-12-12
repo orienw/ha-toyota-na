@@ -1,3 +1,4 @@
+hypothesis==6.173.2
 mypy==2.4.1
 pytest-homeassistant
 ruff==0.16.6

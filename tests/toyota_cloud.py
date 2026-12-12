@@ -14,10 +14,12 @@ from urllib.parse import urlsplit
 import aiohttp
 import jwt
 import payloads
+from common import account_entry
 from multidict import CIMultiDict, CIMultiDictProxy
 from yarl import URL
 
 from custom_components.toyota_na.auth import ToyotaOneAuth
+from custom_components.toyota_na.client import ToyotaOneClient
 
 INITIAL_ACCESS_TOKEN = "test-access"  # The token `common.account_entry` saves.
 
@@ -168,6 +170,11 @@ class ToyotaCloud:
             self.rest_status[vin] = payloads.rest_status(0)
             self.telemetry[vin] = payloads.telemetry(0)
             self.engine_status[vin] = payloads.engine_status(1)
+
+    def make_client(self):
+        """Create a signed-in client without setting up a Home Assistant entry."""
+        auth = ToyotaOneAuth(initial_tokens=account_entry().data["tokens"], session=self.session)
+        return ToyotaOneClient(auth, self.session)
 
     def revoke_access_token(self, *, refresh_works=True):
         """Reject the current access token, as Toyota does when it revokes one early."""

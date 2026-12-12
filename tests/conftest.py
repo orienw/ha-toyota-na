@@ -10,11 +10,17 @@ from ha_helpers import HomeAssistantSnapshotExtension, MockConfigEntry
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.util.unit_system import US_CUSTOMARY_SYSTEM
+from hypothesis import settings
 from syrupy.assertion import SnapshotAssertion
 from toyota_cloud import ToyotaCloud
 
 from custom_components.toyota_na.const import DOMAIN
 from custom_components.toyota_na.wake_policy import CONF_WAKE_INTERVAL
+
+# Regular CI repeats the same examples. Sample fresh sequences before each release.
+settings.register_profile(
+    "release", settings.get_profile("ci"), max_examples=2000, derandomize=False
+)
 
 
 @pytest.fixture(autouse=True)

@@ -34,7 +34,7 @@ jobs:
       # Types are checked against the newest Home Assistant only.
       - run: mypy
         if: matrix.homeassistant == 'newest'
-      - run: pytest -q
+      - run: pytest -q --hypothesis-profile=${{ github.ref_type == 'tag' && 'release' || 'ci' }}
   hassfest:
     name: hassfest
     runs-on: ubuntu-latest
