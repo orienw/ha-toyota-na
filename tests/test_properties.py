@@ -45,6 +45,38 @@ def test_newest_door_lock_reading_wins_across_rest_and_push(updates):
         assert vehicle.doors_locked is expected
 
 
+@given(observations(st.booleans(), st.booleans()))
+@example([(1, False, True), (0, False, False)]).via("older window telemetry arrives last")
+def test_status_takes_priority_over_telemetry_even_when_older(updates):
+    vehicle = make_vehicle()
+    vehicle._window_telemetry = True
+    latest = {}
+    sunroof = {}
+    for minute, from_status, closed in updates:
+        if from_status:
+            window = {"position": {"status": "closed" if closed else "open"}}
+            vehicle.apply_pushed_status(
+                {
+                    "lastUpdateDateTime": timestamp(minute),
+                    "vehicleState": {"windows": {"driverSide": window}},
+                }
+            )
+        else:
+            vehicle._parse_telemetry(
+                {
+                    "lastTimestamp": timestamp(minute),
+                    "driverWindow": 2 if closed else 1,
+                    "sunRoof": 2 if closed else 1,
+                }
+            )
+            sunroof[minute] = closed
+        if sunroof:
+            assert vehicle.features[F.Moonroof].closed is sunroof[max(sunroof)]
+        # Rank the source first, then compare timestamps within the same source.
+        latest[from_status, minute] = closed
+        assert vehicle.features[F.FrontDriverWindow].closed is latest[max(latest)]
+
+
 # Only an explicit command state grants a control. A status can end a session
 # without offering a new command, while settings alone say nothing about it.
 # Each response gives the expected control and charging sensor, respectively.

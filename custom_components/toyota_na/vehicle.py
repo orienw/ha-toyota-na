@@ -1621,6 +1621,7 @@ class ToyotaVehicle:
                     self._window_telemetry
                     and app_int(value) in (1, 2)
                     and feature not in self._status_openings
+                    and self._accept_observation((feature, "telemetry"), observed_at)
                 ):
                     # Only fill openings that have never been reported by vehicle status.
                     # The app reads rear windows as text and the others as numbers.
