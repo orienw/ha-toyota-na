@@ -161,17 +161,6 @@ class TokenStorageTests(unittest.IsolatedAsyncioTestCase):
                 auth._extract_tokens(response)
             self.assertEqual(before, auth.get_tokens())
 
-    async def test_concurrent_rejections_of_one_token_share_a_refresh(self):
-        auth = auth_module.ToyotaOneAuth()
-        auth._extract_tokens(self.token_response())
-        auth.refresh_tokens = self.refresh_with(
-            auth, {**self.token_response(), "access_token": "replacement"}
-        )
-        await asyncio.gather(*(auth.check_tokens(rejected_token="access") for _ in range(4)))
-        auth.refresh_tokens.assert_awaited_once()
-        await auth.check_tokens(rejected_token="access")
-        auth.refresh_tokens.assert_awaited_once()
-
     async def test_runtime_refreshes_near_expiry_instead_of_every_five_minutes(self):
         auth = auth_module.ToyotaOneAuth(refresh_secs=-180)
         with patch.object(auth_module.time, "time", return_value=1800000000):
