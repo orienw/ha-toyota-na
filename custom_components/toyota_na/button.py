@@ -121,7 +121,4 @@ class ToyotaRefreshButton(ToyotaButtonBase):
         vehicle = self.vehicle
         if vehicle is None:
             return
-        with translate_service_errors(self.coordinator):
-            await vehicle.poll_vehicle_refresh()
-        record_vehicle_wake(self.hass, self._config_entry, self.vin)
-        self._schedule_refresh()
+        await self.coordinator.async_refresh_vehicle(vehicle)

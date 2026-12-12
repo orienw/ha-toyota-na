@@ -3,7 +3,7 @@
 from datetime import UTC, datetime
 
 import pytest
-from common import FakeVehicle, entity_id
+from common import FakeVehicle, entity_id, make_17cy_vehicle, make_24mm_vehicle, make_vehicle
 from homeassistant.components.sensor import SensorDeviceClass
 from homeassistant.const import EntityCategory
 from homeassistant.helpers import entity_registry as er
@@ -57,6 +57,153 @@ async def sensors(hass, setup_vehicles):
         await hass.async_block_till_done()
 
     return vehicle, ids, update
+
+
+async def test_plugged_in_is_independent_of_charging_and_subscription(hass, setup_vehicles):
+    legacy = make_17cy_vehicle()
+    legacy._has_remote_subscription = False
+    ev = make_24mm_vehicle()
+    gas = make_vehicle()
+    gas._vin = "GAS"
+    account = await setup_vehicles([legacy, ev, gas])
+
+    def plug(vehicle):
+        return entity_id(hass, "binary_sensor", f"{vehicle.vin}.Plugged In")
+
+    assert plug(gas) is None
+    for vehicle in (legacy, ev):
+        state = hass.states.get(plug(vehicle))
+        assert state.state == "unknown"
+        assert state.attributes["device_class"] == "plug"
+
+    for code, plugged, charging in (
+        (40, "on", "on"),
+        (32, "on", "unknown"),
+        (36, "on", "off"),
+        (56, "on", "on"),
+        (45, "on", "off"),
+        (60, "on", "off"),
+        (987, "unknown", "unknown"),
+        (12, "off", "off"),
+    ):
+        legacy._parse_electric_status({"vehicleInfo": {"chargeInfo": {"plugStatus": code}}})
+        account.coordinator.async_update_listeners()
+        await hass.async_block_till_done()
+        assert hass.states.get(plug(legacy)).state == plugged
+        status = entity_id(hass, "binary_sensor", f"{legacy.vin}.Charging Status")
+        assert hass.states.get(status).state == charging
+        raw = entity_id(hass, "sensor", f"{legacy.vin}.Plug Status")
+        assert hass.states.get(raw).attributes["raw_value"] == code
+    assert hass.states.get(plug(ev)).state == "unknown"
+
+
+async def test_electric_observations_distinguish_unknown_missing_and_older_data(
+    hass, setup_vehicles
+):
+    ev = make_24mm_vehicle()
+    account = await setup_vehicles([ev])
+
+    async def update(minute, **charging):
+        ev.apply_graphql_status(
+            {
+                "electric": {
+                    "charging": {
+                        "lastUpdateDateTime": f"2026-12-09T10:{minute:02d}:00Z",
+                        **charging,
+                    }
+                }
+            }
+        )
+        account.coordinator.async_update_listeners()
+        await hass.async_block_till_done()
+        return [
+            hass.states.get(entity_id(hass, "binary_sensor", f"{ev.vin}.{name}")).state
+            for name in ("Plugged In", "Charging Status")
+        ]
+
+    assert await update(0, chargingState="charging") == ["on", "on"]
+    assert await update(1, chargeSettings={"schedules": []}) == ["on", "on"]
+    assert await update(3, chargingState="future_state") == ["unknown", "unknown"]
+    assert await update(2, chargingState="charging") == ["unknown", "unknown"]
+    assert await update(4, connector={"status": "connected"}) == ["on", "unknown"]
+    assert await update(5, chargingState="resume_charging") == ["on", "off"]
+    assert await update(6, chargingState="unmapped", chargingStatus="active") == ["on", "on"]
+    assert await update(7, connector={"plugStatus": "unknown"}, chargingState="charging") == [
+        "on",
+        "on",
+    ]
+    assert await update(8, connector={"status": "disconnected", "plugStatus": "plugged_in"}) == [
+        "unknown",
+        "off",
+    ]
+    assert await update(9, connector={"status": "disconnected"}) == ["off", "off"]
+    assert await update(10, chargingState="no_controls") == ["unknown", "off"]
+    assert await update(11, chargingState="unavailable") == ["unknown", "off"]
+    for minute, code in enumerate(("charge_now", "resume_charging"), start=12):
+        assert await update(minute, connector={"plugStatus": "unknown"}, chargingState=code) == [
+            "on",
+            "off",
+        ]
+    assert await update(14, connector={"plugStatus": "unplugged"}, chargingState="charge_now") == [
+        "unknown",
+        "off",
+    ]
+
+
+def test_blank_charging_codes_preserve_fallbacks_and_zero_is_a_real_code():
+    ev = make_24mm_vehicle()
+    ev.apply_graphql_status(
+        {
+            "electric": {
+                "charging": {
+                    "chargingState": "charging",
+                    "connector": {"plugStatus": "", "plugInInfo": "plugged_in"},
+                }
+            }
+        }
+    )
+    assert ev.features[F.PlugStatus].value == "plugged_in"
+    ev.apply_graphql_status(
+        {
+            "electric": {
+                "charging": {
+                    "chargingState": "",
+                    "chargingStatus": " ",
+                    "connector": {"plugStatus": " ", "status": ""},
+                }
+            }
+        }
+    )
+    assert ev.plugged_in is True
+    assert ev.features[F.ChargingStatus].closed is False
+    assert ev.features[F.ChargingState].value == "charging"
+    assert ev.features[F.PlugStatus].value == "plugged_in"
+    ev.apply_graphql_status(
+        {
+            "electric": {
+                "charging": {
+                    "chargingState": "resume_charging",
+                    "connector": {"plugStatus": " ", "plugInInfo": ""},
+                }
+            }
+        }
+    )
+    assert ev.features[F.PlugStatus].value == "resume_charging"
+    ev.apply_graphql_status({"electric": {"charging": {"chargingState": 0}}})
+    assert ev.features[F.PlugStatus].value == 0
+    assert ev.features[F.ChargingStatus].closed is None
+
+    legacy = make_17cy_vehicle()
+    for code in (40, "", "  "):
+        legacy._parse_electric_status({"vehicleInfo": {"chargeInfo": {"plugStatus": code}}})
+    assert legacy.features[F.PlugStatus].value == 40
+    assert legacy.plugged_in is True
+    assert legacy.features[F.ChargingStatus].closed is False
+    legacy._parse_electric_status(
+        {"vehicleInfo": {"chargeInfo": {"plugStatus": 12, "connectorStatus": 5}}}
+    )
+    assert legacy.plugged_in is None
+    assert legacy.features[F.ChargingStatus].closed is True
 
 
 async def test_plug_states_cover_legacy_and_appsync_values(hass, sensors, subtests):

@@ -132,7 +132,9 @@ async def _read_notification_history(
         raise
     except Exception as e:
         _LOGGER.debug("Error fetching notification history: %s", e)
-        return
+        history = None
+    for vehicle in vehicles:
+        vehicle.record_read("notification_history", isinstance(history, list))
     if not isinstance(history, list):
         return
     items = [

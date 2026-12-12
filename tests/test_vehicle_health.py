@@ -149,6 +149,30 @@ class VehicleHealthReadTests(unittest.IsolatedAsyncioTestCase):
                 await vehicle.update()
             update_health.assert_awaited_once()
 
+    async def test_discovery_backs_off_per_source_but_can_recover(self):
+        client = health_client(
+            get_vehicle_health_status=AsyncMock(return_value=None),
+            get_vehicle_health_report=AsyncMock(side_effect=TimeoutError()),
+            get_service_campaigns=AsyncMock(return_value=[]),
+        )
+        vehicle = make_vehicle(client)
+        with patch.object(vehicle_module, "time") as clock:
+            for now in (0, 600, 1200, 1800, 2400, 3600, 4799):
+                clock.monotonic.return_value = now
+                await vehicle.update_health()
+            self.assertEqual(client.get_vehicle_health_status.await_count, 3)
+            self.assertEqual(client.get_vehicle_health_report.await_count, 3)
+            self.assertEqual(client.get_service_campaigns.await_count, 2)
+            self.assertFalse(any(read.problem for read in vehicle.read_status.values()))
+            client.get_vehicle_health_status.return_value = STATUS
+            for now in (4800, 5400):
+                clock.monotonic.return_value = now
+                await vehicle.update_health()
+            self.assertEqual(client.get_vehicle_health_status.await_count, 4)
+            self.assertEqual(client.get_vehicle_health_report.await_count, 4)
+            self.assertEqual(vehicle.health["status"], STATUS)
+            self.assertEqual(vehicle.read_status["health_status"].consecutive_failures, 0)
+
     async def test_service_campaigns_accept_either_envelope_spelling(self):
         for body, expected in (
             (CAMPAIGNS, CAMPAIGNS),
@@ -457,7 +481,9 @@ def health_entities(hass, entry, vin):
     return {
         item.unique_id.removeprefix(f"{vin}."): item.entity_id
         for item in er.async_entries_for_config_entry(er.async_get(hass), entry.entry_id)
-        if item.domain in ("sensor", "binary_sensor") and item.unique_id.startswith(f"{vin}.")
+        if item.domain in ("sensor", "binary_sensor")
+        and item.entity_category is None
+        and item.unique_id.startswith(f"{vin}.")
     }
 
 

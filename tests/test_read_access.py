@@ -130,7 +130,11 @@ async def test_21mm_legacy_fallback_restores_all_eight_ev_entities(hass, setup_v
 
     account = await setup_vehicles([vehicle])
 
-    assert reading_names(hass, account.entry, "TESTVIN") == set(expected) | {"Charging Status"}
+    assert reading_names(hass, account.entry, "TESTVIN") == set(expected) | {
+        "Charging Status",
+        "Data Update Problem",
+        "Plugged In",
+    }
     for name, value in expected.items():
         assert hass.states.get(entity_id(hass, "sensor", f"TESTVIN.{name}")).state == value, name
     charging = hass.states.get(entity_id(hass, "binary_sensor", "TESTVIN.Charging Status"))

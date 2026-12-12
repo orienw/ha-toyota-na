@@ -118,7 +118,8 @@ class TestButtons:
         await settle(hass)
 
         assert vehicle.refresh_requests == 1
-        assert account.get_vehicles.await_count == polls + 1
+        assert vehicle.status_reads == 3
+        assert account.get_vehicles.await_count == polls
         assert LAST_WAKE_AT in account.entry.data
         assert account.entry.data[LAST_VEHICLE_WAKES][0]["vin"] == "TESTVIN"
 
@@ -277,7 +278,7 @@ class TestBinarySensorCleanup:
             item.original_name: item
             for item in registry_entries(hass, account.entry, "binary_sensor")
         }
-        assert set(sensors) == {"Tailgate", "Tailgate Lock"}
+        assert set(sensors) == {"Tailgate", "Tailgate Lock", "Data Update Problem"}
         assert sensors["Tailgate"].unique_id == "TESTVIN.Tailgate"
         assert sensors["Tailgate Lock"].unique_id == "TESTVIN.Tailgate Lock"
         assert hass.states.get(sensors["Tailgate"].entity_id).state == "on"
@@ -298,6 +299,7 @@ class TestBinarySensorCleanup:
         } == {
             "TESTVIN.Trunk",
             "TESTVIN.Trunk Door Lock",
+            "TESTVIN.Data Update Problem",
         }
 
 

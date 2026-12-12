@@ -129,6 +129,14 @@ def can_extend_remote_runtime(engine: Mapping[str, Any]) -> bool:
     )
 
 
+def first_status_code(*values: Any) -> Any:
+    """Skip missing or blank Toyota status fields, preserving numeric zero."""
+    for value in values:
+        if value is not None and (not isinstance(value, str) or value.strip()):
+            return value
+    return None
+
+
 def normalize_charging_state(value: Any) -> bool | None:
     """Distinguish active charging from waiting, completion, and power supply."""
     normalized = str(value).lower()
@@ -149,6 +157,19 @@ def normalize_charging_state(value: Any) -> bool | None:
     ):
         return False
     return None
+
+
+def plugged_in(plug_status: Any, connector_status: Any, charging_state: Any) -> bool | None:
+    """Infer a physical connection only from unambiguous, agreeing evidence."""
+    codes = {str(plug_status).lower(), str(charging_state).lower()}
+    connector = str(connector_status).lower()
+    connected = connector in ("5", "locked", "connected") or any(
+        code in ("32", "36", "45", "60", "plugged_in", "charge_now", "resume_charging")
+        or normalize_charging_state(code) is True
+        for code in codes
+    )
+    disconnected = connector in ("2", "disconnected") or not codes.isdisjoint(("12", "unplugged"))
+    return connected if connected != disconnected else None
 
 
 def opening_state_from_values(

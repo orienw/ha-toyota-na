@@ -1,12 +1,20 @@
-"""Engine follow-up polls only the requested vehicle and stops promptly."""
+"""Command follow-ups poll only the requested vehicle and stop promptly."""
 
 import asyncio
 import types
 from datetime import timedelta
 from unittest.mock import AsyncMock, patch
 
+import payloads
 import pytest
-from common import FakeVehicle, entity_id, make_17cy_vehicle, make_vehicle, settle
+from common import (
+    FakeVehicle,
+    entity_id,
+    make_17cy_vehicle,
+    make_24mm_vehicle,
+    make_vehicle,
+    settle,
+)
 from ha_helpers import async_fire_time_changed
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
@@ -193,3 +201,147 @@ async def test_engine_followup_auth_error_starts_reauth_without_account_poll(has
     assert any(
         flow["context"]["source"] == "reauth" for flow in hass.config_entries.flow.async_progress()
     )
+
+
+@pytest.mark.parametrize("button", [True, False])
+async def test_refresh_waits_for_a_new_status_only_on_the_selected_car(
+    hass, toyota, monkeypatch, button
+):
+    target = payloads.vehicle_entry("17CY", False)
+    other = payloads.vehicle_entry("21MM", False)
+    cloud, _ = await toyota([target, other])
+    vin = target["vin"]
+    refresh = entity_id(hass, "button", f"{vin}.Refresh Status")
+    door = entity_id(hass, "binary_sensor", f"{vin}.Front Driver Door")
+    assert hass.states.get(door).state == "off"
+    cloud.requests.clear()
+    original = cloud._rest
+    replies = iter([payloads.rest_status(0), payloads.rest_status(1)])
+
+    def delayed(method, path, vehicle):
+        if path.endswith("/legacy/remote/status"):
+            assert vehicle == vin
+            return next(replies)
+        return original(method, path, vehicle)
+
+    monkeypatch.setattr(cloud, "_rest", delayed)
+    cloud.telemetry[vin] = payloads.telemetry(1)
+    if button:
+        await hass.services.async_call("button", "press", {"entity_id": refresh}, blocking=True)
+    else:
+        device = er.async_get(hass).async_get(refresh).device_id
+        await hass.services.async_call(DOMAIN, "refresh", {"vehicle": device}, blocking=True)
+    await hass.async_block_till_done()
+
+    assert hass.states.get(door).state == "on"
+    assert hass.states.get(entity_id(hass, "sensor", f"{vin}.Odometer")).state == "12346"
+    assert len(cloud.requested("/legacy/remote/refresh-status")) == 1
+    assert len(cloud.requested("/legacy/remote/status")) == 2
+    assert len(cloud.requested("/telemetry")) == 1
+    assert not cloud.requested("/vehicle/guid")
+    assert not cloud.requested("/remote/route/status")
+    assert not cloud.requested("/notification/history")
+
+
+@pytest.mark.parametrize("section", ["doors", "location", "engine", "charging", "vehicle"])
+async def test_push_during_refresh_avoids_duplicate_status_read(hass, setup_vehicles, section):
+    client = types.SimpleNamespace(
+        graphql_get_vehicle_status=AsyncMock(), get_telemetry=AsyncMock(return_value={})
+    )
+    vehicle = make_24mm_vehicle(client)
+    account = await setup_vehicles([vehicle])
+    updated = "2026-12-10T12:00:00Z"
+    door = {"driverSide": {"lock": {"status": "lock"}}}
+    status = {
+        "doors": {"vehicleState": {"lastUpdateDateTime": updated, "doors": door}},
+        "location": {"location": {"lastUpdateDateTime": updated, "latitude": 1, "longitude": 2}},
+        "engine": {"vehicleState": {"engine": {"lastUpdateDateTime": updated, "running": True}}},
+        "charging": {
+            "electric": {"charging": {"lastUpdateDateTime": updated, "chargingState": "charging"}}
+        },
+        "vehicle": {"lastUpdateDateTime": updated, "telemetry": {"odo": {"value": 15}}},
+    }[section]
+
+    async def wake():
+        account.websocket.on_status(vehicle.vin, status)
+
+    vehicle.poll_vehicle_refresh = wake
+    await account.coordinator.async_refresh_vehicle(vehicle)
+    await hass.async_block_till_done()
+    assert vehicle.status_observed_at == dt_util.parse_datetime(updated)
+    client.graphql_get_vehicle_status.assert_not_awaited()
+    client.get_telemetry.assert_awaited_once()
+
+
+async def test_refresh_accepts_new_location_only_status_but_not_separate_telemetry():
+    vehicle = make_vehicle()
+    vehicle._parse_vehicle_status(payloads.rest_status(0))
+    previous = vehicle.status_observed_at
+    vehicle._parse_telemetry({"lastTimestamp": "2026-12-10T12:00:00Z"})
+    vehicle._parse_vehicle_status({"occurrenceDate": "2026-12-10T12:00:00Z", "vehicleStatus": []})
+    assert vehicle.status_observed_at == previous
+    vehicle._parse_vehicle_status(
+        {
+            "occurrenceDate": "2026-12-10T11:59:00Z",
+            "latitude": 1,
+            "longitude": 2,
+        }
+    )
+    changed = vehicle.status_observed_at
+    assert changed > previous
+    vehicle._parse_vehicle_status(payloads.rest_status(0))
+    assert vehicle.status_observed_at == changed
+
+
+async def test_manual_refresh_stops_after_removal_or_reauth_and_times_out(
+    hass, setup_vehicles, monkeypatch
+):
+    vehicle = FakeVehicle(set())
+    account = await setup_vehicles([vehicle])
+    coordinator = account.coordinator
+    vehicle.poll_vehicle_status = AsyncMock(side_effect=TokenExpired())
+    coordinator.async_set_updated_data([])
+    await command_refresh.follow_vehicle_refresh(coordinator, vehicle, None, delay=0)
+    vehicle.poll_vehicle_status.assert_not_awaited()
+    coordinator.async_set_updated_data([vehicle])
+
+    async def stall():
+        await asyncio.Event().wait()
+
+    vehicle.poll_vehicle_status.side_effect = stall
+    vehicle.read_after_refresh = AsyncMock()
+    monkeypatch.setattr(command_refresh, "REFRESH_TIMEOUT", 0.05)
+    async with asyncio.timeout(1):
+        await command_refresh.follow_vehicle_refresh(coordinator, vehicle, None, delay=0)
+    vehicle.poll_vehicle_status.assert_awaited_once()
+    vehicle.read_after_refresh.assert_awaited_once()
+
+    vehicle.poll_vehicle_status.side_effect = TokenExpired()
+    await command_refresh.follow_vehicle_refresh(coordinator, vehicle, None, delay=0)
+    assert coordinator.reauth_required
+    await command_refresh.follow_vehicle_refresh(coordinator, vehicle, None, delay=0)
+    assert vehicle.poll_vehicle_status.await_count == 2
+
+
+async def test_manual_refresh_timeout_still_publishes_completed_reads(
+    hass, setup_vehicles, monkeypatch
+):
+    async def stall(*args):
+        await asyncio.Event().wait()
+
+    client = types.SimpleNamespace(
+        get_vehicle_status_21mm=AsyncMock(return_value=payloads.rest_status(1)),
+        get_telemetry=AsyncMock(return_value=payloads.telemetry(1)),
+        get_engine_status_21mm=AsyncMock(side_effect=stall),
+    )
+    vehicle = make_vehicle(client)
+    vehicle._parse_telemetry(payloads.telemetry(0))
+    account = await setup_vehicles([vehicle])
+    sensor = entity_id(hass, "sensor", "TESTVIN.Odometer")
+    before = hass.states.get(sensor).state
+    monkeypatch.setattr(command_refresh, "REFRESH_TIMEOUT", 0.05)
+    async with asyncio.timeout(1):
+        await command_refresh.follow_vehicle_refresh(account.coordinator, vehicle, None, delay=0)
+    await hass.async_block_till_done()
+    client.get_engine_status_21mm.assert_awaited_once()
+    assert hass.states.get(sensor).state != before

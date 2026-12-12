@@ -6,6 +6,7 @@ from homeassistant.components.binary_sensor import (
     BinarySensorEntity,
 )
 from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
@@ -38,6 +39,9 @@ async def async_setup_entry(
 
     def discover_binary_sensors():
         for vehicle in coordinator.data or []:
+            yield ToyotaDataUpdateProblem(coordinator, "Data Update Problem", vehicle.vin)
+            if vehicle.electric:
+                yield ToyotaPluggedIn(coordinator, "Plugged In", vehicle.vin)
             backdoor_type = getattr(vehicle, "backdoor_type", None)
             sensor_names = _BACKDOOR_SENSOR_NAMES.get(
                 backdoor_type.lower() if isinstance(backdoor_type, str) else None,
@@ -83,6 +87,45 @@ async def async_setup_entry(
         async_add_devices,
         discover_binary_sensors,
     )
+
+
+class ToyotaPluggedIn(ToyotaNABaseEntity, BinarySensorEntity):
+    _attr_device_class = BinarySensorDeviceClass.PLUG
+
+    @property
+    def available(self):
+        return super().available and self.vehicle is not None and self.vehicle.electric
+
+    @property
+    def is_on(self):
+        return self.vehicle.plugged_in if self.vehicle else None
+
+
+class ToyotaDataUpdateProblem(ToyotaNABaseEntity, BinarySensorEntity):
+    """A previously working source has stopped answering polls."""
+
+    _attr_device_class = BinarySensorDeviceClass.PROBLEM
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    @property
+    def available(self):
+        return super().available and self.vehicle is not None
+
+    @property
+    def is_on(self):
+        vehicle = self.vehicle
+        return vehicle is not None and any(read.problem for read in vehicle.read_status.values())
+
+    @property
+    def extra_state_attributes(self):
+        vehicle = self.vehicle
+        if vehicle is None:
+            return None
+        # Keep routine poll timestamps out of the recorder.
+        failed = {
+            name: read.last_success for name, read in vehicle.read_status.items() if read.problem
+        }
+        return {"failed_sources": list(failed), "last_success": failed}
 
 
 class ToyotaBinarySensor(ToyotaNABaseEntity, BinarySensorEntity):

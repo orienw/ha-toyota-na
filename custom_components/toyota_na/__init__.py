@@ -25,7 +25,7 @@ from homeassistant.util import dt as dt_util
 
 from .auth import ToyotaOneAuth
 from .client import ToyotaOneClient
-from .command_refresh import refresh_after_command
+from .command_refresh import follow_vehicle_refresh, refresh_after_command
 from .const import (
     COMMAND_MAP,
     COMMAND_REFRESH_DELAY,
@@ -168,6 +168,17 @@ class ToyotaCoordinator(DataUpdateCoordinator[list[ToyotaVehicle]]):
         for task in list(self.background_tasks):
             task.cancel()
 
+    async def async_refresh_vehicle(self, vehicle: ToyotaVehicle) -> None:
+        """Request a manual wake and follow just this vehicle's status."""
+        previous = vehicle.status_observed_at
+        with translate_service_errors(self):
+            await vehicle.poll_vehicle_refresh()
+        record_vehicle_wake(self.hass, self.config_entry, vehicle.vin)
+        self.async_update_listeners()
+        self.schedule_background_task(
+            follow_vehicle_refresh(self, vehicle, previous, delay=COMMAND_REFRESH_DELAY)
+        )
+
     async def _stop_websocket(self) -> None:
         if self.ws_handler is None:
             return
@@ -235,6 +246,8 @@ class ToyotaCoordinator(DataUpdateCoordinator[list[ToyotaVehicle]]):
             if wake_requested:
                 self.schedule_background_task(_refresh_coordinator_after_command(self))
             sync_remote_access_issues(self.hass, entry, vehicles)
+            for vehicle in self._vehicles_by_vin.values():
+                vehicle.record_read("account", True)
             return vehicles
         except AuthError as e:
             self.reauth_required = True
@@ -246,6 +259,12 @@ class ToyotaCoordinator(DataUpdateCoordinator[list[ToyotaVehicle]]):
             raise ConfigEntryAuthFailed(e) from e
         except Exception as e:
             _LOGGER.debug("Error fetching data", exc_info=True)
+            changed = False
+            for vehicle in self._vehicles_by_vin.values():
+                changed |= vehicle.record_read("account", False)
+            if changed:
+                # Repeated failed polls don't normally notify coordinator listeners.
+                self.hass.loop.call_soon(self.async_update_listeners)
             raise UpdateFailed(e) from e
 
 
@@ -342,17 +361,13 @@ async def async_setup(hass: HomeAssistant, _processed_config) -> bool:
                 f"{remote_action.replace('_', ' ').capitalize()} is unavailable for this vehicle."
             )
 
-        if remote_action.upper() == "REFRESH":
-            with translate_service_errors(coordinator):
-                await vehicle.poll_vehicle_refresh()
-            if config_entry is not None:
-                record_vehicle_wake(hass, config_entry, vin)
-            coordinator.async_update_listeners()
-        else:
-            with translate_service_errors(coordinator):
-                await vehicle.send_command(command)
-            if config_entry is not None:
-                record_vehicle_wake(hass, config_entry, vin)
+        if command == RemoteRequestCommand.Refresh:
+            await coordinator.async_refresh_vehicle(vehicle)
+            return
+        with translate_service_errors(coordinator):
+            await vehicle.send_command(command)
+        if config_entry is not None:
+            record_vehicle_wake(hass, config_entry, vin)
 
         coordinator.schedule_background_task(
             _refresh_coordinator_after_command(coordinator, vin, command)

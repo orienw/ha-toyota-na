@@ -345,6 +345,7 @@ async def test_report_without_a_client_keeps_config_redacted(
         "options": {"automatic_wake_interval": 0},
         "websocket": {"connected": False},
         "vehicle_list": {"data": None},
+        "read_status": {"data": []},
         "vehicle_status": {"data": []},
         "telemetry": {"data": []},
         "engine_status": {"data": []},

@@ -199,13 +199,13 @@ commands and vehicle wakes require active remote access.
   Count, Speed (choose `km/h` or `mph` in the entity's settings), and Remote
   Start running state
 * **Tires:** Pressure and pressure warning for each tire, including the spare
-* **EV & charging:** EV Battery Level, EV Range, EV Range AC, Plug Status,
-  Connector Status, Charging Status, Charge Type, Charging Rate, Remaining
+* **EV & charging:** EV Battery Level, EV Range, EV Range AC, Plugged In,
+  Plug Status, Connector Status, Charging Status, Charge Type, Charging Rate, Remaining
   Charge Time, Remaining Charge Time to 80%, Charge Target, Battery and
   Gasoline Power Supply Time, Charge Schedules, and Climate Schedules
-* **Health & status:** Remote Access, Vehicle Alerts, Safety Recalls, Service
-  Campaigns, Maintenance Required, Engine Oil, Key Fob Battery, Software
-  Update, and Notifications event
+* **Health & status:** Remote Access, Data Update Problem, Vehicle Alerts,
+  Safety Recalls, Service Campaigns, Maintenance Required, Engine Oil, Key Fob
+  Battery, Software Update, and Notifications event
 * **Location & timestamps:** Last Parked Location, Current Location (disabled
   by default), Last Update Timestamp, and Last Tire Pressure Update Timestamp
 
@@ -218,7 +218,15 @@ A few sensor details:
   charging ends. Battery and gasoline power supply times do the same when
   external power supply ends. Toyota can also clear an estimate during a
   session.
-* Unplugging the vehicle clears **Charging Status**.
+* **Plugged In** tells you whether the cable is connected, even while the car
+  is waiting to charge or has finished charging. It shows `Unknown` if the
+  available readings are ambiguous or conflict. For example, **Plug Status**
+  shows `Unplugged` for Toyota's `no_controls` and `unavailable` codes.
+  **Plugged In** stays `Unknown` on those codes alone because they don't
+  confirm whether the cable is connected.
+* **Charging Status** turns off when you unplug. If Toyota sends a code that
+  doesn't tell us whether the vehicle is charging, the sensor shows `Unknown`.
+  Updates that omit charging information leave the last reading in place.
 
 ### Controls
 
@@ -259,6 +267,27 @@ button:
 
 ## Feature notes & known behaviors
 
+### Refresh Status
+
+After a manual **Refresh Status** request, Home Assistant checks Toyota's
+cloud for an updated status for that vehicle up to three times over the next
+minute. These checks don't wake the car again. If Toyota takes longer, the
+next regular poll or live update can still pick up the new readings.
+
+### Data Update Problem
+
+This diagnostic sensor turns on after three consecutive failed reads from
+a source that previously worked for that vehicle. Only attempts count, so
+an hourly health source needs three failed hourly checks. The sensor's
+attributes list the affected sources and their last successful reads.
+Cached readings stay available. An unchanged reading counts as a successful
+update, so a parked car with no new data doesn't trigger a warning.
+
+Each source clears on its next successful poll. Home Assistant logs when
+a problem starts and ends. The diagnostics download includes the failure
+counts and last successful reads under `read_status`. Tracking starts over
+when the integration reloads.
+
 ### Remote access and stolen vehicles
 
 The **Remote Access** sensor reflects the vehicle's remote activation state in
@@ -283,9 +312,9 @@ it.
 ### Vehicle health and software updates
 
 Health sensors mirror the Health tab in Toyota's app and only appear when
-Toyota provides those tiles for the vehicle. Home Assistant reads them hourly
-without waking the vehicle, retrying on each update until Toyota first
-responds.
+Toyota provides those tiles for the vehicle. Home Assistant checks each
+source without waking the vehicle. It tries on each poll until the source
+responds or three attempts fail, then checks hourly.
 
 * **Vehicle Alerts**, **Safety Recalls**, and **Service Campaigns** report item
   counts and list details in their attributes.

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import re
+from dataclasses import asdict
 from typing import TYPE_CHECKING, Any
 
 from homeassistant.components.diagnostics import async_redact_data
@@ -225,6 +226,18 @@ async def async_get_config_entry_diagnostics(
                 "connected": bool(ws_handler and getattr(ws_handler, "is_connected", False))
             },
             "vehicle_list": vehicle_list,
+            # Keep the last poll's results even when the live vehicle lookup fails.
+            "read_status": {
+                "data": [
+                    {
+                        "model": f"{vehicle.model_year} {vehicle.model_name}".strip(),
+                        "sources": {
+                            name: asdict(read) for name, read in vehicle.read_status.items()
+                        },
+                    }
+                    for vehicle in vehicles.values()
+                ]
+            },
             "vehicle_status": {"data": vehicle_status},
             "telemetry": {"data": telemetry},
             "engine_status": {"data": engine_status},

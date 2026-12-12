@@ -104,6 +104,8 @@ class FakeVehicle:
     doors_locked = ToyotaVehicle.doors_locked
     # Setup starts a status push only for the generations that support it.
     generation = None
+    plugged_in = None
+    status_observed_at = None
 
     def __init__(self, supported, vin="TESTVIN"):
         self.vin = vin
@@ -113,6 +115,7 @@ class FakeVehicle:
         self.refresh_requests = 0
         self.status_reads = 0
         self.features = {}
+        self.read_status = {}
         self.electric = False
         self.region = "US"
         self.backdoor_type = "trunk"
@@ -136,6 +139,9 @@ class FakeVehicle:
     async def poll_vehicle_status(self):
         self.status_reads += 1
         return False
+
+    async def read_after_refresh(self):
+        pass
 
     def supports_charge_setting(self, field):
         return False

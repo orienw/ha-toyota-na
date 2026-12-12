@@ -894,7 +894,7 @@ class VehicleStateTests(unittest.TestCase):
             self.assertFalse(vehicle.features[VehicleFeatures.ChargingStatus].closed)
             self.assertNotIn(VehicleFeatures.RemainingChargeTime, vehicle.features)
 
-    def test_unknown_charging_state_does_not_create_or_clear_state(self):
+    def test_unknown_charging_code_replaces_the_old_state_but_an_omission_does_not(self):
         for vehicle, apply in (
             (
                 make_17cy_vehicle(),
@@ -923,10 +923,12 @@ class VehicleStateTests(unittest.TestCase):
         ):
             with self.subTest(generation=vehicle.api_generation):
                 apply(vehicle, "unknown")
-                self.assertNotIn(VehicleFeatures.ChargingStatus, vehicle.features)
+                self.assertIsNone(vehicle.features[VehicleFeatures.ChargingStatus].closed)
                 apply(vehicle, "40")
-                apply(vehicle, "unknown")
+                apply(vehicle, None)
                 self.assertFalse(vehicle.features[VehicleFeatures.ChargingStatus].closed)
+                apply(vehicle, "unknown")
+                self.assertIsNone(vehicle.features[VehicleFeatures.ChargingStatus].closed)
 
     def test_telemetry_tires_use_their_measurement_timestamp(self):
         legacy = ToyotaVehicle(

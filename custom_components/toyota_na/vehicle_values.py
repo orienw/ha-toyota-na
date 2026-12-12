@@ -6,6 +6,18 @@ from typing import Any
 
 
 @dataclass
+class ReadStatus:
+    """Consecutive failed polls and the last time Toyota answered this source."""
+
+    last_success: str | None = None
+    consecutive_failures: int = 0
+
+    @property
+    def problem(self) -> bool:
+        return self.last_success is not None and self.consecutive_failures >= 3
+
+
+@dataclass
 class Opening:
     """An opening (door, window, trunk, hood, moonroof, warning, or charging flag)."""
 

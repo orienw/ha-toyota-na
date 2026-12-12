@@ -1,9 +1,10 @@
 import asyncio
 import logging
 import time
+from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
 from copy import deepcopy
-from datetime import datetime
+from datetime import UTC, datetime
 from enum import Enum, auto, unique
 
 import aiohttp
@@ -25,20 +26,23 @@ from .vehicle_helpers import (
     backdoor_candidates,
     can_extend_remote_runtime,
     first_capability,
+    first_status_code,
     merge_opening_states,
     normalize_charging_state,
     normalize_engine_state,
     opening_state_from_graphql,
     opening_state_from_values,
     parse_api_timestamp,
+    plugged_in,
 )
-from .vehicle_values import Location, Measurement, Opening, RemoteStart, VehicleValue
+from .vehicle_values import Location, Measurement, Opening, ReadStatus, RemoteStart, VehicleValue
 
 _LOGGER = logging.getLogger(__name__)
 
 SCHEDULE_UPDATE_TIMEOUT = 90
 # Toyota's app reads vehicle health once per dashboard load.
 HEALTH_READ_INTERVAL = 3600
+HEALTH_DISCOVERY_ATTEMPTS = 3
 
 
 @unique
@@ -383,8 +387,10 @@ class ToyotaVehicle:
         self._climate_schedule_lock = asyncio.Lock()
         self._climate_schedule_writes: set[object] = set()
         self._charge_settings: dict = {}
+        self.plugged_in: bool | None = None
         self._engine_details: dict = {}
         self._schedule_lock = asyncio.Lock()
+        self.read_status: dict[str, ReadStatus] = {}
         self._health: dict = {}
         self._health_read_at: dict[str, float] = {}
         self._tire_pressure: dict | None = None
@@ -393,6 +399,7 @@ class ToyotaVehicle:
         self._status_openings: set[VehicleFeatures] = set()
         self._pushed_status: dict | None = None
         self._door_lock_readings = 0
+        self.status_observed_at: datetime | None = None
 
     def update_metadata(
         self,
@@ -618,12 +625,14 @@ class ToyotaVehicle:
         self._climate_schedules.update(settings, airConditioningReservation=reservations)
         return reservations, len(settings["airConditioningReservation"]) - len(reservations)
 
-    async def update_climate_schedules(self) -> None:
+    async def update_climate_schedules(self) -> bool | None:
         # A pending change reloads the schedules itself, so skip the read
         # rather than hold up the poll while it confirms.
         if self._offers_climate_schedules and not self._climate_schedule_writes:
             async with self._climate_schedule_lock:
                 await self._read_climate_schedules()
+                return True
+        return None
 
     @asynccontextmanager
     async def _climate_schedule_write(self):
@@ -696,20 +705,68 @@ class ToyotaVehicle:
                 message = result["message"]
             await self._wait_for_schedules(self._read_climate_schedules, confirmed, message)
 
-    async def update(self, *, ws_handler=None) -> None:
-        """Read all applicable endpoints for this vehicle sequentially."""
-        try:
-            telemetry = await self._client.get_telemetry(
-                self._vin,
-                self._region,
-                self.endpoint_generation,
+    def record_read(self, source: str, success: bool) -> bool:
+        """Track consecutive failed polls and return whether the problem state changed."""
+        status = self.read_status.setdefault(source, ReadStatus())
+        was_problem = status.problem
+        if success:
+            status.last_success = datetime.now(UTC).isoformat()
+            status.consecutive_failures = 0
+        else:
+            status.consecutive_failures += 1
+        if status.problem and not was_problem:
+            _LOGGER.warning(
+                "Toyota %s reads failed three times for VIN ...%s. Last success was %s",
+                source.replace("_", " "),
+                self.vin[-4:],
+                status.last_success,
             )
-            if telemetry:
-                self._parse_telemetry(telemetry)
+        elif was_problem and success:
+            _LOGGER.info(
+                "Toyota %s reads recovered for VIN ...%s", source.replace("_", " "), self.vin[-4:]
+            )
+        return status.problem != was_problem
+
+    async def _poll(self, source: str, read: Callable[[], Awaitable[bool | None]]) -> None:
+        """Isolate optional reads. A disabled source no longer counts as a problem."""
+        try:
+            success = await read()
         except AuthError:
             raise
-        except Exception as e:
-            _LOGGER.debug("Error fetching telemetry: %s", e)
+        except Exception as err:
+            _LOGGER.debug("Error fetching %s: %s", source, err)
+            success = False
+        if success is None:
+            self.read_status.pop(source, None)
+        else:
+            self.record_read(source, success)
+
+    async def _read_telemetry(self) -> bool:
+        telemetry = await self._client.get_telemetry(
+            self.vin, self.region, self.endpoint_generation
+        )
+        if not telemetry:
+            return False
+        self._parse_telemetry(telemetry)
+        return any(
+            key in self._vehicle_telemetry_map
+            or key in self._TELEMETRY_OPENINGS
+            or key in ("lastTimestamp", "tirePressureTimestamp", "vehicleLocation")
+            for key in telemetry
+        )
+
+    async def _read_electric_status(self) -> bool:
+        status = await self._client.get_electric_status(
+            self.vin, region=self.region, generation=self.api_generation
+        )
+        if not status:
+            return False
+        self._parse_electric_status(status)
+        return bool(status.get("vehicleInfo"))
+
+    async def update(self, *, ws_handler=None) -> None:
+        """Read all applicable endpoints for this vehicle sequentially."""
+        await self._poll("telemetry", self._read_telemetry)
 
         if self._transport.appsync_push and ws_handler is not None:
             try:
@@ -723,53 +780,15 @@ class ToyotaVehicle:
             except Exception as e:
                 _LOGGER.debug("Error parsing cached vehicle status: %s", e)
 
-        try:
-            await self.poll_vehicle_status()
-        except AuthError:
-            raise
-        except Exception as e:
-            _LOGGER.debug("Error fetching vehicle status: %s", e)
-
+        await self._poll("vehicle_status", self._read_vehicle_status)
         if self._transport.engine_transport is not None:
-            try:
-                await self.poll_engine_status()
-            except AuthError:
-                raise
-            except Exception as e:
-                _LOGGER.debug("Error fetching engine status: %s", e)
-
-        try:
-            if self.electric and not self.uses_appsync:
-                electric_status = await self._client.get_electric_status(
-                    self.vin, region=self._region, generation=self.api_generation
-                )
-                if electric_status:
-                    self._parse_electric_status(electric_status)
-        except AuthError:
-            raise
-        except Exception as e:
-            _LOGGER.debug("Error parsing electric status: %s", e)
-
-        try:
-            await self.update_climate()
-        except AuthError:
-            raise
-        except Exception as e:
-            _LOGGER.debug("Error fetching climate settings: %s", e)
-
-        try:
-            await self.update_tire_pressure()
-        except AuthError:
-            raise
-        except Exception as e:
-            _LOGGER.debug("Error fetching tire pressure: %s", e)
-
-        try:
-            await self.update_climate_schedules()
-        except AuthError:
-            raise
-        except Exception as e:
-            _LOGGER.debug("Error fetching climate schedules: %s", e)
+            await self._poll("engine_status", self._read_engine_status)
+        if self.electric and not self.uses_appsync:
+            await self._poll("electric_status", self._read_electric_status)
+        await self._poll("climate_settings", self.update_climate)
+        await self._poll("tire_pressure", self.update_tire_pressure)
+        if not self._climate_schedule_writes:
+            await self._poll("climate_schedules", self.update_climate_schedules)
 
         try:
             await self.update_health()
@@ -778,12 +797,7 @@ class ToyotaVehicle:
         except Exception as e:
             _LOGGER.debug("Error fetching vehicle health: %s", e)
 
-    async def poll_vehicle_status(self) -> bool:
-        """Read cached status for this vehicle, without waking it.
-
-        Return whether a door lock reading was stored meanwhile, from the reply or a push.
-        """
-        readings = self._door_lock_readings
+    async def _read_vehicle_status(self) -> bool:
         status = await fetch_vehicle_status(
             self._client,
             self._transport,
@@ -793,17 +807,36 @@ class ToyotaVehicle:
             brand=self.brand,
             backdoor_type=self.backdoor_type,
         )
-        if status:
-            if self.uses_appsync:
-                self.apply_graphql_status(status)
-            else:
-                self._parse_vehicle_status(status)
+        if not status:
+            return False
+        if self.uses_appsync:
+            return self.apply_graphql_status(status)
+        return self._parse_vehicle_status(status)
+
+    async def poll_vehicle_status(self) -> bool:
+        """Return whether a door lock reading arrived during this read, including pushes."""
+        readings = self._door_lock_readings
+        await self._read_vehicle_status()
         return self._door_lock_readings != readings
 
-    async def poll_engine_status(self) -> bool | None:
-        """Read REST engine state without waking the vehicle or replacing a push."""
-        if self._transport.engine_transport is None:
-            return None
+    async def read_after_refresh(self) -> None:
+        """Read the other driving data once after waiting for the status upload."""
+        reads: list[Callable[[], Awaitable[bool | None]]] = [self._read_telemetry]
+        if self.electric and not self.uses_appsync:
+            reads.append(self._read_electric_status)
+        if self._transport.engine_transport is not None:
+            reads.append(self._read_engine_status)
+        if not self.uses_appsync:
+            reads.append(self.update_tire_pressure)
+        for read in reads:
+            try:
+                await read()
+            except AuthError:
+                raise
+            except Exception as err:
+                _LOGGER.debug("Post-refresh read failed: %s", err)
+
+    async def _read_engine_status(self) -> bool:
         previous = self._features.get(VehicleFeatures.RemoteStartStatus)
         status = await fetch_engine_status(
             self._client,
@@ -813,8 +846,18 @@ class ToyotaVehicle:
             region=self.region,
             brand=self.brand,
         )
-        if status and self._features.get(VehicleFeatures.RemoteStartStatus) is previous:
+        # An HTTP 200 error without a payload has a status object with messages.
+        raw = status.get("status") if isinstance(status, dict) else None
+        if not isinstance(raw, (str, int)) or not str(raw).strip():
+            return False
+        if self._features.get(VehicleFeatures.RemoteStartStatus) is previous:
             self._parse_engine_status(status)
+        return True
+
+    async def poll_engine_status(self) -> bool | None:
+        """Read REST engine state without waking the vehicle or replacing a push."""
+        previous = self._features.get(VehicleFeatures.RemoteStartStatus)
+        await self._read_engine_status()
         current = self._features.get(VehicleFeatures.RemoteStartStatus)
         if isinstance(current, RemoteStart) and current is not previous:
             return current.on
@@ -1018,13 +1061,36 @@ class ToyotaVehicle:
         self._store_numeric(feature, value, unit, observed_at, clear_if_none=True)
 
     def _store_electric_session_state(
-        self, state, plug_status, connector_status, observed_at
+        self, state, plug_status, connector_status, observed_at, *, charging_status=None
     ) -> None:
+        self._store_numeric(VehicleFeatures.ChargingState, state, observed_at=observed_at)
+        self._store_numeric(VehicleFeatures.PlugStatus, plug_status, observed_at=observed_at)
+        self._store_numeric(
+            VehicleFeatures.ConnectorStatus, connector_status, observed_at=observed_at
+        )
+        if (
+            state is None
+            and plug_status is None
+            and connector_status is None
+            and charging_status is None
+        ):
+            return
+        if normalize_charging_state(state) is None and charging_status is not None:
+            state = charging_status
+        if state is None:
+            state = plug_status
+        if self._accept_observation(("plugged_in", "value"), observed_at):
+            self.plugged_in = plugged_in(plug_status, connector_status, state)
         unplugged = str(plug_status).lower() in ("12", "unplugged") or str(
             connector_status
         ).lower() in ("2", "disconnected")
         charging = False if unplugged else normalize_charging_state(state)
         if charging is None:
+            # A new but unrecognized state supersedes the previous answer.
+            # An update containing only connector lock information does not.
+            feature = VehicleFeatures.ChargingStatus
+            if state is not None and self._accept_observation((feature, "closed"), observed_at):
+                self._features[feature] = Opening()
             return
         self._store_opening(VehicleFeatures.ChargingStatus, not charging, None, observed_at)
         if unplugged:
@@ -1121,17 +1187,12 @@ class ToyotaVehicle:
         if not charge_info:
             return
 
-        self._store_numeric(
-            VehicleFeatures.ChargingState, charge_info.get("plugStatus"), "", observed_at
-        )
         distance_unit = charge_info.get("evDistanceUnit") or "mi"
         for key, feature, unit in (
             ("evDistance", VehicleFeatures.ChargeDistance, distance_unit),
             ("evDistanceAC", VehicleFeatures.ChargeDistanceAC, distance_unit),
             ("chargeRemainingAmount", VehicleFeatures.ChargeLevel, "%"),
-            ("plugStatus", VehicleFeatures.PlugStatus, ""),
             ("gasolineTravelableDistance", VehicleFeatures.GasolineRange, distance_unit),
-            ("connectorStatus", VehicleFeatures.ConnectorStatus, ""),
         ):
             self._store_numeric(feature, charge_info.get(key), unit, observed_at)
         self._store_session_reading(
@@ -1144,33 +1205,49 @@ class ToyotaVehicle:
         self._store_session_reading(
             charge_info, "chargeType", VehicleFeatures.ChargeType, observed_at
         )
-        plug_status = charge_info.get("plugStatus")
+        plug_status = first_status_code(charge_info.get("plugStatus"))
         self._store_electric_session_state(
-            plug_status, plug_status, charge_info.get("connectorStatus"), observed_at
+            plug_status,
+            plug_status,
+            first_status_code(charge_info.get("connectorStatus")),
+            observed_at,
         )
 
-    def _parse_vehicle_status(self, vehicle_status: dict) -> None:
+    def _observe_status_time(self, observed_at: datetime | None) -> None:
+        """Only status documents, not separate telemetry or tire reads, confirm an upload."""
+        if observed_at is not None and (
+            self.status_observed_at is None or observed_at > self.status_observed_at
+        ):
+            self.status_observed_at = observed_at
+
+    def _parse_vehicle_status(self, vehicle_status: dict) -> bool:
         if not vehicle_status:
-            return
+            return False
 
         observed_at = parse_api_timestamp(
             vehicle_status.get("occurrenceDate") or vehicle_status.get("occuranceDate")
         )
-        if "latitude" in vehicle_status and "longitude" in vehicle_status:
+        has_location = (
+            vehicle_status.get("latitude") is not None
+            and vehicle_status.get("longitude") is not None
+        )
+        if has_location:
+            location_time = parse_api_timestamp(vehicle_status.get("locationAcquisitionDatetime"))
             self._store_location(
                 VehicleFeatures.ParkingLocation,
                 vehicle_status["latitude"],
                 vehicle_status["longitude"],
-                parse_api_timestamp(vehicle_status.get("locationAcquisitionDatetime"))
-                or observed_at,
+                location_time or observed_at,
             )
+            self._observe_status_time(location_time)
 
-        categories = vehicle_status.get("vehicleStatus")
-        if not categories:
-            return
-
+        categories = vehicle_status.get("vehicleStatus") or []
+        if not categories and not has_location:
+            return False
         for feature, (closed, locked) in self._rest_openings(categories).items():
             self._store_opening(feature, closed, locked, observed_at, from_status=True)
+        self._observe_status_time(observed_at)
+        return True
 
     def apply_pushed_status(self, status: dict) -> bool:
         """Apply a live status push once, so later polls don't replay it over newer reads."""
@@ -1212,9 +1289,12 @@ class ToyotaVehicle:
             for key in ("battery", "gasoline", "charging")
             if isinstance(value := electric.get(key), dict)
         )
+        latest = None
         for section in sections:
             updated_at = parse_api_timestamp(section.get("lastUpdateDateTime"))
             if updated_at is not None:
+                if latest is None or updated_at > latest:
+                    latest = updated_at
                 self._store_numeric(
                     VehicleFeatures.LastTimeStamp,
                     updated_at.timestamp(),
@@ -1321,6 +1401,7 @@ class ToyotaVehicle:
                 )
                 if self._accept_observation(("engine_details", "value"), engine_observed_at):
                     self._engine_details.update(engine)
+                    self._observe_status_time(engine_observed_at)
                 self._store_remote_start(
                     engine.get("running", engine.get("status")),
                     engine_observed_at,
@@ -1369,6 +1450,7 @@ class ToyotaVehicle:
             status.get("electric"),
             parse_api_timestamp(status.get("lastUpdateDateTime")),
         )
+        self._observe_status_time(latest)
 
     def _parse_graphql_electric_status(self, electric: dict | None, observed_at=None) -> None:
         """Parse the AppSync electric document returned for EVs and PHEVs."""
@@ -1438,13 +1520,6 @@ class ToyotaVehicle:
             parse_api_timestamp(charging.get("lastUpdateDateTime")) or observed_at
         )
 
-        self._store_numeric(
-            VehicleFeatures.ChargingState,
-            charging.get("chargingState"),
-            "",
-            charging_observed_at,
-        )
-
         for key, feature in (
             ("chargeType", VehicleFeatures.ChargeType),
             ("remainingChargeTime", VehicleFeatures.RemainingChargeTime),
@@ -1475,27 +1550,13 @@ class ToyotaVehicle:
         )
 
         connector = charging.get("connector") or {}
-        self._store_numeric(
-            VehicleFeatures.ConnectorStatus,
-            connector.get("status"),
-            observed_at=charging_observed_at,
-        )
-        plug_status = (
-            connector.get("plugStatus")
-            or connector.get("plugInInfo")
-            or charging.get("chargingState")
-        )
-        self._store_numeric(
-            VehicleFeatures.PlugStatus,
-            plug_status,
-            observed_at=charging_observed_at,
-        )
-
+        state = first_status_code(charging.get("chargingState"))
         self._store_electric_session_state(
-            charging.get("chargingState") or charging.get("chargingStatus") or plug_status,
-            plug_status,
-            connector.get("status"),
+            state,
+            first_status_code(connector.get("plugStatus"), connector.get("plugInInfo"), state),
+            first_status_code(connector.get("status")),
             charging_observed_at,
+            charging_status=first_status_code(charging.get("chargingStatus")),
         )
 
     def _parse_telemetry(self, telemetry: dict) -> None:
@@ -1629,8 +1690,7 @@ class ToyotaVehicle:
     async def update_health(self) -> None:
         """Read vehicle health behind the app's feature gates.
 
-        Each response is read every poll until it first answers, then hourly even when a
-        read fails.
+        Try each source on the first three polls or until it answers, then hourly.
         """
         now = time.monotonic()
         read_at = self._health_read_at
@@ -1661,9 +1721,11 @@ class ToyotaVehicle:
             ("software", dict, ("autoDrive",), lambda: self._client.get_software_update(self.vin)),
         )
         for key, shape, features, read in reads:
-            if key in read_at and now - read_at[key] < HEALTH_READ_INTERVAL:
-                continue
+            source = f"health_{key}"
             if not any(self.feature_enabled(feature) for feature in features):
+                self.read_status.pop(source, None)
+                continue
+            if key in read_at and now - read_at[key] < HEALTH_READ_INTERVAL:
                 continue
             # Each response keeps its last good value when a read fails.
             try:
@@ -1674,32 +1736,36 @@ class ToyotaVehicle:
                 _LOGGER.debug("Error fetching vehicle health %s: %s", key, e)
                 response = None
             # An empty report is a failed read; an empty campaign list means none.
-            if isinstance(response, shape) and (response or shape is list):
+            success = isinstance(response, shape) and (bool(response) or shape is list)
+            self.record_read(source, success)
+            if success:
                 self._health[key] = response
-            elif key not in read_at:
-                continue
-            read_at[key] = now
+            if (
+                key in self._health
+                or self.read_status[source].consecutive_failures >= HEALTH_DISCOVERY_ATTEMPTS
+            ):
+                read_at[key] = now
 
     @property
     def tire_pressure(self):
         """Toyota's latest tire pressure response, None where the endpoint is not read."""
         return self._tire_pressure
 
-    async def update_tire_pressure(self) -> None:
+    async def update_tire_pressure(self) -> bool | None:
         # Toyota's app reads this endpoint only when tire pressure is enabled.
         if self.uses_appsync or not self.feature_enabled("tirePressure"):
-            return
+            return None
         status = await self._client.get_tire_pressure(
             self.vin,
             self.api_generation,
             self.region,
             self.brand,
         )
-        self._parse_tire_pressure(status)
+        return self._parse_tire_pressure(status)
 
-    def _parse_tire_pressure(self, status) -> None:
+    def _parse_tire_pressure(self, status) -> bool:
         if not status or not isinstance(status, dict) or status.get("vin", self.vin) != self.vin:
-            return
+            return False
         observed_at = parse_api_timestamp(status.get("tirePressureTimestamp"))
         has_reading = observed_at is not None
         for key, warning_feature in (
@@ -1733,8 +1799,9 @@ class ToyotaVehicle:
             )
         if has_reading:
             self._tire_pressure = status
+        return has_reading
 
-    async def update_climate(self) -> None:
+    async def update_climate(self) -> bool | None:
         if self.supports_climate_settings:
             async with self._climate_lock:
                 settings = await self._client.get_climate_settings(
@@ -1743,6 +1810,9 @@ class ToyotaVehicle:
                 if has_climate_settings(settings):
                     self._climate_settings.clear()
                     self._climate_settings.update(settings)
+                    return True
+                return False
+        return None
 
     async def send_charging_command(self, command: RemoteRequestCommand) -> None:
         command_name = {
