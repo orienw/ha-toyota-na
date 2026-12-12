@@ -475,28 +475,19 @@ async def test_stale_empty_list_does_not_confirm_a_delete(cloud):
     assert vehicle.features[VehicleFeatures.ChargeScheduleCount].value == 1
 
 
-async def test_unconfirmed_change_does_not_set_state_optimistically(cloud):
+@pytest.mark.parametrize("expired,delays", [(True, []), (False, [5, 10, 20, 30, 25])])
+async def test_unconfirmed_schedule_change_keeps_the_reported_state(
+    cloud, monkeypatch, expired, delays
+):
     vehicle = cloud.make_vehicle()
     cloud.client.save_charge_schedule.side_effect = None
-    with (
-        patch.object(vehicle_module, "SCHEDULE_UPDATE_TIMEOUT", 0),
-        pytest.raises(RuntimeError, match="accepted.*did not return"),
-    ):
+    if expired:
+        monkeypatch.setattr(vehicle_module, "SCHEDULE_UPDATE_TIMEOUT", 0)
+    with fake_clock() as sleeps, pytest.raises(RuntimeError, match="accepted.*did not return"):
         await vehicle.update_charge_schedule(1, enabled=False)
-    assert vehicle.charge_settings["schedules"][0]["enabled"]
-
-
-async def test_lagging_schedule_readback_backs_off_within_ninety_seconds(cloud):
-    vehicle = cloud.make_vehicle()
-    cloud.client.save_charge_schedule.side_effect = None
-    with (
-        fake_clock() as sleeps,
-        pytest.raises(RuntimeError, match="accepted.*did not return"),
-    ):
-        await vehicle.update_charge_schedule(1, enabled=False)
-    assert sleeps == [5, 10, 20, 30, 25]
-    assert sum(sleeps) == 90
-    assert cloud.client.graphql_get_vehicle_status.await_count == 6
+    assert sleeps == delays
+    assert sum(sleeps) == vehicle_module.SCHEDULE_UPDATE_TIMEOUT
+    assert cloud.client.graphql_get_vehicle_status.await_count == 1 + len(delays)
     cloud.client.save_charge_schedule.assert_awaited_once()
     assert vehicle.charge_settings["schedules"][0]["enabled"]
 

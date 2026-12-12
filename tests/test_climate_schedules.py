@@ -833,31 +833,26 @@ class TestClimateSchedules:
         with fake_clock(), raises(RuntimeError, "accepted.*did not return"):
             await schedules.set(1, enabled=False)
 
-    async def test_rejected_authorization_during_read_back_is_not_retried(self, schedules):
+    @pytest.mark.parametrize(
+        "failure",
+        [
+            aiohttp.ClientResponseError(None, (), status=401),
+            aiohttp.ClientResponseError(None, (), status=403),
+            LoginError(),
+        ],
+        ids=["unauthorized", "forbidden", "expired_login"],
+    )
+    async def test_read_back_stops_on_authentication_failure(self, schedules, failure):
         cloud = schedules.cloud
         read = cloud.get_climate_schedules.side_effect
 
         async def reject_after_save(*args):
             if cloud.save_climate_schedule.await_count:
-                raise aiohttp.ClientResponseError(None, (), status=401)
+                raise failure
             return await read(*args)
 
         cloud.get_climate_schedules.side_effect = reject_after_save
-        with fake_clock() as clock, raises(aiohttp.ClientResponseError):
-            await schedules.set(1, enabled=False)
-        assert clock.delays == []
-
-    async def test_expired_login_during_read_back_is_not_retried(self, schedules):
-        cloud = schedules.cloud
-        read = cloud.get_climate_schedules.side_effect
-
-        async def expire_after_save(*args):
-            if cloud.save_climate_schedule.await_count:
-                raise LoginError()
-            return await read(*args)
-
-        cloud.get_climate_schedules.side_effect = expire_after_save
-        with fake_clock() as clock, raises(LoginError):
+        with fake_clock() as clock, raises(type(failure)):
             await schedules.set(1, enabled=False)
         assert clock.delays == []
 
