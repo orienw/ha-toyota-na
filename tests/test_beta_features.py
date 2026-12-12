@@ -510,9 +510,14 @@ def test_older_charging_observations_cannot_reenable_commands():
 
 
 @pytest.mark.parametrize(
-    "unplug",
-    [{"status": "disconnected"}, {"plugStatus": "unplugged"}],
-    ids=["disconnected", "unplugged"],
+    ("update", "charging"),
+    [
+        ({"connector": {"status": "disconnected"}}, False),
+        ({"connector": {"plugStatus": "unplugged"}}, False),
+        ({"chargingStatus": "active", "chargingState": None}, True),
+        ({"connector": {"plugStatus": "40"}}, True),
+    ],
+    ids=["disconnected", "unplugged", "status_without_controls", "plug_without_controls"],
 )
 @pytest.mark.parametrize(
     ("state", "command"),
@@ -523,7 +528,7 @@ def test_older_charging_observations_cannot_reenable_commands():
         ("external_power_active", RemoteRequestCommand.PowerSupplyStop),
     ],
 )
-def test_appsync_unplug_ends_charging_commands_until_a_newer_session(state, command, unplug):
+def test_appsync_status_retires_old_charging_commands(state, command, update, charging):
     vehicle = make_24mm_vehicle()
 
     def report(minute, **charging):
@@ -537,14 +542,15 @@ def test_appsync_unplug_ends_charging_commands_until_a_newer_session(state, comm
 
     report(0, chargingState=state, chargeType="AC")
     assert vehicle.supports_command(command)
-    report(2, connector=unplug)
+    report(2, **update)
     assert not vehicle.supports_command(command)
+    assert vehicle.features[VehicleFeatures.ChargingStatus].closed is (not charging)
     assert vehicle.features[VehicleFeatures.ChargeType].value == "AC"
     report(1, chargingState=state)
     assert not vehicle.supports_command(command)
     report(3, chargingState=state)
     assert vehicle.supports_command(command)
-    report(2, connector=unplug)
+    report(2, **update)
     assert vehicle.supports_command(command)
 
 

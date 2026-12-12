@@ -1063,7 +1063,14 @@ class ToyotaVehicle:
     def _store_electric_session_state(
         self, state, plug_status, connector_status, observed_at, *, charging_status=None
     ) -> None:
-        self._store_numeric(VehicleFeatures.ChargingState, state, observed_at=observed_at)
+        # A fallback can report a new session without authorizing any commands.
+        self._store_numeric(
+            VehicleFeatures.ChargingState,
+            state,
+            observed_at=observed_at,
+            clear_if_none=charging_status is not None
+            or normalize_charging_state(plug_status) is not None,
+        )
         self._store_numeric(VehicleFeatures.PlugStatus, plug_status, observed_at=observed_at)
         self._store_numeric(
             VehicleFeatures.ConnectorStatus, connector_status, observed_at=observed_at
