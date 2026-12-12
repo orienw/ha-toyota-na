@@ -208,18 +208,19 @@ class ToyotaCoordinator(DataUpdateCoordinator[list[ToyotaVehicle]]):
             raise ConfigEntryAuthFailed("Sign in to Toyota again.")
         try:
             _LOGGER.debug("Updating vehicle status")
-            raw_vehicles = await get_vehicles(
+            vehicles = await get_vehicles(
                 self.client,
                 window_telemetry=entry.options.get(CONF_WINDOW_TELEMETRY) is True,
                 vehicles_by_vin=self._vehicles_by_vin,
                 unsupported_vins=self._unsupported_vins,
                 ws_handler=self.ws_handler,
             )
-            if self.ws_handler is not None:
-                await self.ws_handler.update_vehicle_contexts(_websocket_contexts(raw_vehicles))
+            if self.ws_handler is not None and not self.reauth_required:
+                await self.ws_handler.update_vehicle_contexts(_websocket_contexts(vehicles))
             wake_requested = False
-            vehicles: list[ToyotaVehicle] = []
-            for vehicle in raw_vehicles:
+            for vehicle in vehicles:
+                if self.reauth_required:
+                    break
                 need_refresh = automatic_wake_due(
                     entry.data,
                     entry.options,
@@ -242,13 +243,6 @@ class ToyotaCoordinator(DataUpdateCoordinator[list[ToyotaVehicle]]):
                         _LOGGER.warning(
                             "Vehicle refresh failed (%s), continuing without refresh", e
                         )
-                vehicles.append(vehicle)
-            if wake_requested:
-                self.schedule_background_task(_refresh_coordinator_after_command(self))
-            sync_remote_access_issues(self.hass, entry, vehicles)
-            for vehicle in self._vehicles_by_vin.values():
-                vehicle.record_read("account", True)
-            return vehicles
         except AuthError as e:
             self.reauth_required = True
             await self._stop_websocket()
@@ -258,6 +252,8 @@ class ToyotaCoordinator(DataUpdateCoordinator[list[ToyotaVehicle]]):
                 self.hass.loop.call_soon(self.async_update_listeners)
             raise ConfigEntryAuthFailed(e) from e
         except Exception as e:
+            if self.reauth_required:
+                raise ConfigEntryAuthFailed("Sign in to Toyota again.") from e
             _LOGGER.debug("Error fetching data", exc_info=True)
             changed = False
             for vehicle in self._vehicles_by_vin.values():
@@ -266,6 +262,16 @@ class ToyotaCoordinator(DataUpdateCoordinator[list[ToyotaVehicle]]):
                 # Repeated failed polls don't normally notify coordinator listeners.
                 self.hass.loop.call_soon(self.async_update_listeners)
             raise UpdateFailed(e) from e
+
+        # A WebSocket or command can start reauthentication while this poll is in flight.
+        if self.reauth_required:
+            raise ConfigEntryAuthFailed("Sign in to Toyota again.")
+        if wake_requested:
+            self.schedule_background_task(_refresh_coordinator_after_command(self))
+        sync_remote_access_issues(self.hass, entry, vehicles)
+        for vehicle in self._vehicles_by_vin.values():
+            vehicle.record_read("account", True)
+        return vehicles
 
 
 async def _refresh_coordinator_after_command(coordinator, vin=None, command=None) -> None:

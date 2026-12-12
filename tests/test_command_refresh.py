@@ -114,6 +114,31 @@ async def test_stop_followup_is_limited_even_if_status_never_changes(
     assert account.get_vehicles.await_count == refreshes
 
 
+@pytest.mark.parametrize(
+    ("command", "method"),
+    [
+        (RemoteRequestCommand.DoorLock, "poll_vehicle_status"),
+        (RemoteRequestCommand.EngineStart, "poll_engine_status"),
+    ],
+)
+async def test_followup_stops_when_another_request_starts_reauth(
+    hass, setup_vehicles, monkeypatch, command, method
+):
+    vehicle = make_vehicle()
+    account = await setup_vehicles([vehicle])
+    monkeypatch.setattr(command_refresh, "ENGINE_STATUS_INTERVAL", 0)
+
+    async def interrupted():
+        account.websocket.on_auth_error(TokenExpired())
+        return False
+
+    read = AsyncMock(side_effect=interrupted)
+    monkeypatch.setattr(vehicle, method, read)
+    await command_refresh.refresh_after_command(account.coordinator, vehicle.vin, command, delay=0)
+    await hass.async_block_till_done()
+    read.assert_awaited_once()
+
+
 async def test_followup_does_not_treat_cached_engine_state_as_confirmation(hass, setup_vehicles):
     client = types.SimpleNamespace(
         remote_request_21mm=AsyncMock(), get_engine_status_21mm=AsyncMock(return_value={})

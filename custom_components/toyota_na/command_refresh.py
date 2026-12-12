@@ -74,6 +74,8 @@ async def refresh_after_command(coordinator, vin=None, command=None, *, delay=10
         if command in (RemoteRequestCommand.DoorLock, RemoteRequestCommand.DoorUnlock):
             for _ in range(3):
                 await asyncio.sleep(delay)
+                if coordinator.reauth_required:
+                    return
                 vehicle = next((item for item in coordinator.data or [] if item.vin == vin), None)
                 if vehicle is None:
                     return
@@ -105,7 +107,7 @@ async def refresh_after_command(coordinator, vin=None, command=None, *, delay=10
                     vehicle = next(
                         (item for item in coordinator.data or [] if item.vin == vin), None
                     )
-                    if remaining <= 0 or vehicle is None:
+                    if remaining <= 0 or vehicle is None or coordinator.reauth_required:
                         return
                     try:
                         running = await asyncio.wait_for(
@@ -122,6 +124,7 @@ async def refresh_after_command(coordinator, vin=None, command=None, *, delay=10
                         return
                 return
         await asyncio.sleep(delay)
-        await coordinator.async_request_refresh()
+        if not coordinator.reauth_required:
+            await coordinator.async_request_refresh()
     except Exception as err:
         _LOGGER.debug("Post-command refresh failed: %s", err)

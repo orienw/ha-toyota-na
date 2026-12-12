@@ -214,20 +214,28 @@ async def test_transient_outage_followed_by_auth_error_marks_entities_unavailabl
     )
 
 
-async def test_poll_finishing_after_websocket_auth_error_keeps_reauth(hass, freezer, loaded):
+@pytest.mark.parametrize("success", [True, False])
+async def test_poll_finishing_after_websocket_auth_error_keeps_reauth(
+    hass, freezer, loaded, success
+):
     entry, client, websocket = loaded
     coordinator = entry.runtime_data.coordinator
 
     async def poll_interrupted_by_auth_error():
         websocket.on_auth_error(TokenExpired())
+        if success:
+            return client.get_user_vehicle_list.return_value
         raise RuntimeError("Temporary outage")
 
     client.get_user_vehicle_list.side_effect = poll_interrupted_by_auth_error
-    await coordinator.async_refresh()
+    with patch("custom_components.toyota_na.automatic_wake_due", return_value=True):
+        await coordinator.async_refresh()
     await hass.async_block_till_done()
     reads = client.get_user_vehicle_list.await_count
 
     assert coordinator.reauth_required
+    client.graphql_refresh_status.assert_not_awaited()
+    assert not coordinator.last_update_success
     assert hass.states.get(LOCK).state == "unavailable"
     freezer.tick(timedelta(seconds=601))
     async_fire_time_changed(hass, dt_util.utcnow())
