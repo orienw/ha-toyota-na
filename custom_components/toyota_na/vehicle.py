@@ -1149,6 +1149,9 @@ class ToyotaVehicle:
             (VehicleFeatures.RemoteStartStatus, "running"), observed_at
         ):
             return False
+        if not running:
+            # A later start must qualify for runtime extension on its own.
+            self._engine_details.clear()
         if timer is None and start_time is not None and stop_time is not None:
             timer = (stop_time - start_time).total_seconds() / 60
         self._features[VehicleFeatures.RemoteStartStatus] = RemoteStart(
@@ -1410,7 +1413,7 @@ class ToyotaVehicle:
                     self._engine_details.update(engine)
                     self._observe_status_time(engine_observed_at)
                 self._store_remote_start(
-                    engine.get("running", engine.get("status")),
+                    first_status_code(engine.get("running"), engine.get("status")),
                     engine_observed_at,
                     start_time=parse_api_timestamp(engine.get("startTime")),
                     stop_time=parse_api_timestamp(engine.get("stopTime")),

@@ -10,7 +10,7 @@ import test_appsync_transport as transport
 from common import make_24mm_vehicle
 
 from custom_components.toyota_na import appsync as appsync_module
-from custom_components.toyota_na.vehicle import RemoteRequestCommand
+from custom_components.toyota_na.vehicle import RemoteRequestCommand, VehicleFeatures
 
 
 def remote_status(**changes):
@@ -24,6 +24,24 @@ def remote_status(**changes):
 
 
 class RemoteRuntimeTests(unittest.IsolatedAsyncioTestCase):
+    def test_stopping_retires_extension_details_before_another_start(self):
+        for stopped in (
+            {"running": False},
+            {"status": "Stopped"},
+            {"running": None, "status": "Off"},
+        ):
+            with self.subTest(stopped=stopped):
+                vehicle = make_24mm_vehicle()
+                vehicle.apply_graphql_status(remote_status())
+                self.assertTrue(vehicle.supports_command(RemoteRequestCommand.ExtendRuntime))
+
+                vehicle.apply_pushed_status({"vehicleState": {"engine": stopped}})
+                self.assertFalse(vehicle.features[VehicleFeatures.RemoteStartStatus].on)
+                self.assertFalse(vehicle.supports_command(RemoteRequestCommand.ExtendRuntime))
+
+                vehicle.apply_graphql_status({"vehicleState": {"engine": {"running": True}}})
+                self.assertFalse(vehicle.supports_command(RemoteRequestCommand.ExtendRuntime))
+
     async def test_extend_refreshes_session_before_sending(self):
         client = types.SimpleNamespace(
             graphql_get_vehicle_status=AsyncMock(return_value=remote_status())
