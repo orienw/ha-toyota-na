@@ -46,6 +46,9 @@ async def removal(hass, setup_vehicles, hass_ws_client):
         (None, False),
         ({}, False),
         ([{}], False),
+        ([{"vin": 1}], False),
+        ([{"vin": "  "}], False),
+        ([{"vin": ["SOLDVIN"]}], False),
     ],
 )
 async def test_removal_checks_the_account_including_unsupported_vehicles(

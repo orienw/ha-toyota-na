@@ -74,6 +74,7 @@ class SubscriptionRecoveryTests(unittest.IsolatedAsyncioTestCase):
             {"data": None},
             {"data": ["invalid"]},
             {"data": {"onVehicleStatusUpdated": ["invalid"]}},
+            {"data": {"onVehicleStatusUpdated": {"vin": ["FIRSTVIN"]}}},
         ):
             with self.subTest(payload=payload):
                 await self.handler._handle_message(

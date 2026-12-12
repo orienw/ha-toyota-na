@@ -8,7 +8,12 @@ from .generations import (
     ApiVehicleGeneration,
 )
 from .vehicle import ToyotaVehicle
-from .vehicle_helpers import has_remote_subscription, is_electric_vehicle, normalize_remote_display
+from .vehicle_helpers import (
+    has_remote_subscription,
+    is_electric_vehicle,
+    normalize_remote_display,
+    vehicle_vin,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -22,7 +27,9 @@ async def get_vehicles(
     ws_handler=None,
 ) -> list[ToyotaVehicle]:
     api_vehicles = await client.get_user_vehicle_list()
-    if not isinstance(api_vehicles, list):
+    if not isinstance(api_vehicles, list) or (
+        api_vehicles and not any(vehicle_vin(record) for record in api_vehicles)
+    ):
         # Treated as a failed read so known vehicles keep their readings.
         raise RuntimeError("Toyota returned no vehicle list.")
     supported_generations = {item.value for item in GENERATION_TRANSPORTS}
@@ -31,8 +38,8 @@ async def get_vehicles(
     vehicles: list[ToyotaVehicle] = []
 
     for api_vehicle in api_vehicles:
-        vin = api_vehicle.get("vin")
-        if not vin:
+        vin = vehicle_vin(api_vehicle)
+        if vin is None:
             continue
         generation_name = api_vehicle.get("generation")
         if not isinstance(generation_name, str):

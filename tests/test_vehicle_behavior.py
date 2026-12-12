@@ -196,6 +196,21 @@ class VehicleCommandTests(unittest.IsolatedAsyncioTestCase):
         ):
             await get_vehicles(client, unsupported_vins=unsupported_vins)
 
+    async def test_invalid_vehicle_records_do_not_block_other_vehicles(self):
+        client = types.SimpleNamespace(
+            get_user_vehicle_list=AsyncMock(
+                return_value=[
+                    None,
+                    {"vin": 1, "generation": "21MM"},
+                    {"vin": "  ", "generation": "21MM"},
+                    {"vin": "SUPPORTED", "generation": "21MM"},
+                ]
+            )
+        )
+        with patch.object(ToyotaVehicle, "update", AsyncMock()):
+            vehicles = await get_vehicles(client)
+        self.assertEqual(["SUPPORTED"], [vehicle.vin for vehicle in vehicles])
+
     async def test_missing_vehicle_names_do_not_block_other_vehicles(self):
         client = types.SimpleNamespace(
             get_user_vehicle_list=AsyncMock(

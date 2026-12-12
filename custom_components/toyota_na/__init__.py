@@ -41,6 +41,7 @@ from .service_helpers import translate_service_errors
 from .session import HTTP_TIMEOUT
 from .vehicle import RemoteRequestCommand, ToyotaVehicle
 from .vehicle_discovery import get_vehicles
+from .vehicle_helpers import vehicle_vin
 from .wake_policy import automatic_wake_due, record_vehicle_wake
 from .websocket_handler import ToyotaWebSocketHandler
 
@@ -498,11 +499,13 @@ async def async_remove_config_entry_device(
     if client is None or not any(domain == DOMAIN for domain, _ in device_entry.identifiers):
         return False
     vehicles = await client.get_user_vehicle_list()
-    if not isinstance(vehicles, list) or any(
-        not isinstance(vehicle, dict) or not vehicle.get("vin") for vehicle in vehicles
-    ):
+    if not isinstance(vehicles, list):
         return False
-    return not any((DOMAIN, vehicle["vin"]) in device_entry.identifiers for vehicle in vehicles)
+    for vehicle in vehicles:
+        vin = vehicle_vin(vehicle)
+        if vin is None or (DOMAIN, vin) in device_entry.identifiers:
+            return False
+    return True
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ToyotaConfigEntry) -> bool:

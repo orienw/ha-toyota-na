@@ -22,6 +22,7 @@ from .appsync import (
 )
 from .exceptions import AuthError
 from .session import HTTP_TIMEOUT
+from .vehicle_helpers import vehicle_vin
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -312,9 +313,10 @@ class ToyotaWebSocketHandler:
             data = payload.get("data") if isinstance(payload, dict) else None
             status = data.get("onVehicleStatusUpdated") if isinstance(data, dict) else None
             if isinstance(status, dict) and status:
-                vin = status.get("vin", "")
+                vin = vehicle_vin(status)
                 if (
-                    vin not in self._vehicle_contexts
+                    vin is None
+                    or vin not in self._vehicle_contexts
                     or not msg.get("id")
                     or self._subscriptions.get(vin) != msg["id"]
                 ):

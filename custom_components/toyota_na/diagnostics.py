@@ -19,6 +19,7 @@ from homeassistant.core import HomeAssistant
 from .client import ToyotaOneClient
 from .generations import transport_for
 from .vehicle import fetch_engine_status, fetch_vehicle_status
+from .vehicle_helpers import vehicle_vin
 
 _LOGGER = logging.getLogger(__name__)
 # Toyota's structured response codes, never its free text.
@@ -126,13 +127,13 @@ async def async_get_config_entry_diagnostics(
     notification_history = []
 
     for vehicle in user_vehicle_list:
-        if not isinstance(vehicle, dict) or not isinstance(vehicle.get("vin"), str):
+        vin = vehicle_vin(vehicle)
+        if vin is None:
             continue
         user_vehicle_status = None
         user_telemetry = None
         user_engine_status = None
         user_electric_status = None
-        vin = vehicle["vin"]
         raw_generation = vehicle.get("generation")
         api_generation = raw_generation.strip().upper() if isinstance(raw_generation, str) else ""
         transport = transport_for(api_generation)

@@ -247,11 +247,12 @@ async def test_poll_finishing_after_websocket_auth_error_keeps_reauth(
     )
 
 
-async def test_missing_vehicle_list_fails_the_poll_and_keeps_readings(hass, loaded):
+@pytest.mark.parametrize("response", [None, [None], [{"vin": " "}]])
+async def test_unusable_vehicle_list_fails_the_poll_and_keeps_readings(hass, loaded, response):
     entry, client, _ = loaded
     coordinator = entry.runtime_data.coordinator
     [vehicle] = coordinator.data
-    client.get_user_vehicle_list.side_effect = [None]
+    client.get_user_vehicle_list.side_effect = [response]
 
     await coordinator.async_refresh()
     await hass.async_block_till_done()

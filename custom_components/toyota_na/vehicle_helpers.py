@@ -22,6 +22,12 @@ _LOCK_STATES = {
 _BACKDOOR_TYPES = ("hatch", "trunk", "tailgate")
 
 
+def vehicle_vin(record: Any) -> str | None:
+    """Read a usable vehicle identifier from a Toyota response."""
+    vin = record.get("vin") if isinstance(record, dict) else None
+    return vin if isinstance(vin, str) and vin and vin == vin.strip() else None
+
+
 def has_remote_subscription(vehicle: Mapping[str, Any]) -> bool:
     """Normalize the subscription shapes returned by different API generations."""
     remote_status = vehicle.get("remoteSubscriptionStatus")
