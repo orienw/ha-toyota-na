@@ -1545,16 +1545,18 @@ class ToyotaVehicle:
         }.items():
             if key == "schedules" or value is None:
                 continue
+            if key in CHARGE_SETTINGS and (not isinstance(value, dict) or "value" not in value):
+                continue
             if self._accept_observation(("charge_settings", key), settings_observed_at):
                 self._charge_settings[key] = deepcopy(value)
-        target = settings.get("targetLimit") or {}
-        self._store_numeric(
-            VehicleFeatures.ChargeTargetLimit,
-            target.get("value"),
-            target.get("unit") or "%",
-            settings_observed_at,
-            clear_if_none="value" in target,
-        )
+                if key == "targetLimit":
+                    self._store_numeric(
+                        VehicleFeatures.ChargeTargetLimit,
+                        value["value"],
+                        value.get("unit") or "%",
+                        settings_observed_at,
+                        clear_if_none=True,
+                    )
 
         connector = charging.get("connector") or {}
         state = first_status_code(charging.get("chargingState"))

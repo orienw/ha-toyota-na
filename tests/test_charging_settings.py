@@ -356,7 +356,7 @@ async def test_explicitly_unknown_target_clears_the_charge_target_like_its_selec
     assert await report(2, {"targetLimit": {"value": None, "unit": "%"}}) == ("unknown", "unknown")
     assert await report(1, {"targetLimit": {"value": "90", "unit": "%"}}) == ("unknown", "unknown")
     assert await report(3, {"targetLimit": {"value": "90", "unit": "%"}}) == ("90", "90%")
-    for settings in ({}, {"targetLimit": None}, None):
+    for settings in ({}, {"targetLimit": None}, {"targetLimit": {"unit": "%"}}, None):
         assert await report(4, settings) == ("90", "90%")
 
 
