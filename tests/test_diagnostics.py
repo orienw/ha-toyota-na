@@ -360,13 +360,15 @@ async def test_report_without_a_client_keeps_config_redacted(
 
 
 async def test_vehicle_entries_without_a_vin_are_skipped(diagnostics):
-    vehicles = ["unexpected", {"generation": "21MM"}, {"vin": "TESTVIN"}]
+    vehicles = ["unexpected", {"generation": "21MM"}, {"vin": " BAD "}, {"vin": "TESTVIN"}]
     account, result = await diagnostics(vehicles, get_telemetry={}, get_electric_status={})
     assert result["vehicle_list"]["data"] == [
         "unexpected",
         {"generation": "21MM"},
+        {"vin": None},
         {"vin": REDACTED},
     ]
+    assert vehicles[2]["vin"] == " BAD "
     # Toyota is asked by generation, so a vehicle listed without one is not read.
     assert result["telemetry"]["data"] == [None]
     account.client.get_telemetry.assert_not_awaited()

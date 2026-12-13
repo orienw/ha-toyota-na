@@ -104,7 +104,9 @@ async def async_get_config_entry_diagnostics(
         if isinstance(code, str) and TOYOTA_ERROR_CODE.fullmatch(code):
             error += f" [{code}]"
         vehicle_list["error"] = error
-    if vehicle_list["data"] is not None and not isinstance(vehicle_list["data"], list):
+    if isinstance(vehicle_list["data"], list):
+        vehicle_list["data"] = vehicle_list["data"].copy()
+    elif vehicle_list["data"] is not None:
         # An unusable body is Toyota's free text too; keep only its shape.
         vehicle_list["unexpected"] = type(vehicle_list["data"]).__name__
         vehicle_list["data"] = None
@@ -126,9 +128,12 @@ async def async_get_config_entry_diagnostics(
     vehicle_health = []
     notification_history = []
 
-    for vehicle in user_vehicle_list:
+    for index, vehicle in enumerate(user_vehicle_list):
         vin = vehicle_vin(vehicle)
         if vin is None:
+            # Only string VINs have a slot in each readings array after redaction.
+            if isinstance(vehicle, dict) and "vin" in vehicle:
+                user_vehicle_list[index] = {**vehicle, "vin": None}
             continue
         user_vehicle_status = None
         user_telemetry = None

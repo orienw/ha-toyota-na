@@ -13,6 +13,7 @@ import pytest
 from common import FakeWebSocket, account_entry, set_up
 from diagnostics_fixture import FIXTURES, SECTIONS, ReportedClient, fixture_from_download
 from ha_helpers import get_diagnostics_for_config_entry
+from homeassistant.components.diagnostics import REDACTED
 from homeassistant.helpers import entity_registry as er
 
 from custom_components.toyota_na.wake_policy import CONF_WAKE_INTERVAL
@@ -64,6 +65,48 @@ async def test_a_download_replays_into_the_reporters_entities(hass, hass_client,
     replayed = entity_states(hass, await replay(hass, fixture, caplog))
 
     assert replayed == reported
+
+
+async def test_malformed_vehicle_entries_do_not_shift_readings(hass, hass_client, toyota):
+    first = payloads.vehicle_entry("24MM", True)
+    second = payloads.vehicle_entry("21MM", False)
+    cloud, entry = await toyota([first, second])
+    cloud.telemetry[second["vin"]] = payloads.telemetry(1)
+    original = await get_diagnostics_for_config_entry(hass, hass_client, entry)
+
+    cloud.vehicles = [
+        "unexpected",
+        {"generation": "21MM"},
+        {"vin": ""},
+        {"vin": "  "},
+        first,
+        {"vin": f" {second['vin']} ", "generation": "21MM"},
+        {"vin": 123},
+        {"vin": [first["vin"]]},
+        {"vin": None},
+        second,
+    ]
+    mixed = await get_diagnostics_for_config_entry(hass, hass_client, entry)
+
+    for section in SECTIONS:
+        assert mixed[section] == original[section], section
+    assert fixture_from_download(mixed) == fixture_from_download(original)
+
+
+def test_older_downloads_can_omit_sections_but_cannot_shift_readings():
+    download = {
+        "vehicle_list": {"data": [{"vin": REDACTED}, {"vin": REDACTED}]},
+        "telemetry": {"data": [None, {"odometer": 12345}]},
+    }
+    first, second = fixture_from_download(download)["vehicles"]
+    assert first["telemetry"] is None
+    assert second["telemetry"] == {"odometer": 12345}
+    assert second["tire_pressure"] is None
+
+    # Earlier reports also redacted unusable VINs, leaving no way to tell which was skipped.
+    download["telemetry"]["data"] = [{"odometer": 12345}]
+    with pytest.raises(ValueError, match="telemetry"):
+        fixture_from_download(download)
 
 
 @pytest.mark.parametrize("path", sorted(FIXTURES.glob("*.json")), ids=lambda path: path.stem)

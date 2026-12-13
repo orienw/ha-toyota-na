@@ -73,19 +73,26 @@ def fixture_from_download(download: dict) -> dict:
     """Keep each vehicle's responses and the options; drop the account and the installation."""
     data = download.get("data", download)
     vehicles = [
-        vehicle
+        {"entry": vehicle}
         for vehicle in data["vehicle_list"]["data"] or []
         if isinstance(vehicle, dict) and isinstance(vehicle.get("vin"), str)
     ]
-    fixture = {"options": data.get("options") or {}, "vehicles": []}
-    for index, vehicle in enumerate(vehicles):
-        responses = {"entry": vehicle}
-        for section in SECTIONS:
-            # Older versions report fewer sections.
-            items = (data.get(section) or {}).get("data") or []
-            responses[section] = items[index] if index < len(items) else None
-        fixture["vehicles"].append(_restore(responses, f"REPORTED{index:09d}"))
-    return fixture
+    for section in SECTIONS:
+        # Older versions omit whole sections. A short array can mean redaction
+        # hid which vehicles were skipped, so we cannot safely assign readings.
+        items = (data.get(section) or {}).get("data") or []
+        if items and len(items) != len(vehicles):
+            raise ValueError(
+                f"Cannot match {len(items)} {section} readings to {len(vehicles)} vehicles"
+            )
+        for index, vehicle in enumerate(vehicles):
+            vehicle[section] = items[index] if items else None
+    return {
+        "options": data.get("options") or {},
+        "vehicles": [
+            _restore(vehicle, f"REPORTED{index:09d}") for index, vehicle in enumerate(vehicles)
+        ],
+    }
 
 
 class ReportedClient:
