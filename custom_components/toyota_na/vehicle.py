@@ -1068,8 +1068,7 @@ class ToyotaVehicle:
             VehicleFeatures.ChargingState,
             state,
             observed_at=observed_at,
-            clear_if_none=charging_status is not None
-            or normalize_charging_state(plug_status) is not None,
+            clear_if_none=charging_status is not None or plug_status is not None,
         )
         self._store_numeric(VehicleFeatures.PlugStatus, plug_status, observed_at=observed_at)
         self._store_numeric(

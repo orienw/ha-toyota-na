@@ -89,15 +89,21 @@ CHARGING = {
     "unavailable": (None, False),
     "future_state": (None, None),
 }
+UNCHANGED = object()
 PARTIAL = {
     "active": ({"chargingStatus": "active"}, True),
     "disconnected": ({"connector": {"status": "disconnected"}}, False),
     "unplugged": ({"connector": {"plugStatus": "unplugged"}}, False),
     "12": ({"connector": {"plugStatus": "12"}}, False),
     "40": ({"connector": {"plugStatus": "40"}}, True),
-    "connected": ({"connector": {"status": "connected"}}, None),
-    "settings": ({"chargeSettings": {"schedules": []}}, None),
-    "missing": ({"chargingState": None}, None),
+    "32": ({"connector": {"plugStatus": "32"}}, None),
+    "plugged_in": ({"connector": {"plugStatus": "plugged_in"}}, None),
+    "unknown": ({"connector": {"plugStatus": "unknown"}}, None),
+    "connected": ({"connector": {"status": "connected"}}, UNCHANGED),
+    "locked": ({"connector": {"status": "locked"}}, UNCHANGED),
+    "unlocked": ({"connector": {"status": "unlocked"}}, UNCHANGED),
+    "settings": ({"chargeSettings": {"schedules": []}}, UNCHANGED),
+    "missing": ({"chargingState": None}, UNCHANGED),
 }
 
 
@@ -106,6 +112,9 @@ PARTIAL = {
 @example([(0, "charging", False), (2, "12", False), (1, "charging", False)]).via("numeric unplug")
 @example([(0, "charging", False), (2, "unplugged", False), (1, "charging", False)]).via(
     "text unplug"
+)
+@example([(0, "charging", False), (2, "32", True), (1, "charge_now", False)]).via(
+    "a plug update without controls supersedes older commands"
 )
 def test_charging_commands_follow_the_latest_session(updates):
     vehicle = make_24mm_vehicle()
@@ -120,7 +129,7 @@ def test_charging_commands_follow_the_latest_session(updates):
             command = None
         apply = vehicle.apply_pushed_status if push else vehicle.apply_graphql_status
         apply({"electric": {"charging": {"lastUpdateDateTime": timestamp(minute), **fields}}})
-        if minute >= latest and event not in ("connected", "settings", "missing"):
+        if minute >= latest and active is not UNCHANGED:
             latest, expected, charging = minute, command, active
         available = {cmd for cmd in commands if vehicle.supports_command(cmd)}
         assert available == ({expected} if expected else set())
@@ -139,9 +148,13 @@ def test_charging_commands_follow_the_latest_session(updates):
 @example([(0, 40, None), (2, 12, None), (1, 40, None)]).via(
     "unplugging supersedes older charging data"
 )
+@example([(0, 36, None), (2, 32, None), (1, 36, None)]).via(
+    "an older charge command cannot override a newer plug status"
+)
 def test_rest_charging_and_time_estimates_have_independent_timestamps(updates):
     for vehicle in (make_vehicle(), make_17cy_vehicle()):
         last_state = last_estimate = -1
+        can_start = False
         estimate = None
         for minute, code, minutes in updates:
             info = {"plugStatus": code}
@@ -155,9 +168,8 @@ def test_rest_charging_and_time_estimates_have_independent_timestamps(updates):
                 charging = {40: True, 56: True, 36: False, 12: False, 45: False, 60: False}.get(
                     code
                 )
-                assert vehicle.supports_command(Command.ChargeStart) == (
-                    vehicle.electric and code == 36
-                )
+                can_start = vehicle.electric and code == 36
+            assert vehicle.supports_command(Command.ChargeStart) == can_start
             if last_state >= 0:
                 assert vehicle.features[F.ChargingStatus].closed is (
                     None if charging is None else not charging
