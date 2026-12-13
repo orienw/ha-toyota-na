@@ -90,8 +90,14 @@ async def test_personal_and_device_details_are_redacted(diagnostics):
         "contractId": "test-contract-id",
         "registrationNumber": "TESTPLATE",
         "oldImei": "test-old-imei",
+        "ctsLinks": "https://example.invalid/TESTVIN24",
+        "subscriptionID": "subscription-TESTVIN24",
     }
-    dcm = {"euiccid": "test-esim-iccid", "vehicleUnitTerminalNumber": "test-terminal-number"}
+    dcm = {
+        "imei": "test-imei",
+        "euiccid": "test-esim-iccid",
+        "vehicleUnitTerminalNumber": "test-terminal-number",
+    }
     descriptive = {
         "modelName": "RAV4",
         "exteriorColor": "Blue",
@@ -228,7 +234,12 @@ async def test_notification_history_keeps_only_structured_fields(diagnostics):
         [{"vin": vin, "generation": "24MM"} for vin in ("READ", "UNREAD")],
         [read, FakeVehicle(set(), vin="UNREAD")],
         # Location fields are redacted wherever they appear in the report.
-        graphql_get_vehicle_status={"lat": 37.1, "lon": -122.1},
+        graphql_get_vehicle_status={
+            "lat": 37.1,
+            "lon": -122.1,
+            "latitude": 37.1,
+            "longitude": -122.1,
+        },
         get_telemetry={},
     )
     assert result["notification_history"]["data"] == [
@@ -246,7 +257,10 @@ async def test_notification_history_keeps_only_structured_fields(diagnostics):
         ],
         None,
     ]
-    assert result["vehicle_status"]["data"] == [{"lat": REDACTED, "lon": REDACTED}] * 2
+    assert (
+        result["vehicle_status"]["data"]
+        == [dict.fromkeys(("lat", "lon", "latitude", "longitude"), REDACTED)] * 2
+    )
 
 
 def failure(error, code=None):

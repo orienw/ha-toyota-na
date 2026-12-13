@@ -10,6 +10,7 @@ import payloads
 import pytest
 from common import make_vehicle
 from homeassistant import config_entries
+from homeassistant.components.diagnostics import REDACTED
 from hypothesis import example, given
 from hypothesis import strategies as st
 from toyota_cloud import ToyotaCloud
@@ -325,11 +326,14 @@ async def test_notification_delivery_is_ordered_and_once_per_vehicle(messages):
     outage=st.booleans(),
 )
 async def test_diagnostics_redact_nested_fields_without_mutating_inputs(fields, wrappers, outage):
+    def records(value):
+        nested = [{field: value, "index": i} for i, field in enumerate(fields)]
+        for array in wrappers:
+            nested = [nested] if array else {"section": nested}
+        return nested
+
     marker = "private-test-value"
-    items = [{field: marker} for field in fields]
-    nested = items
-    for array in wrappers:
-        nested = [nested] if array else {"section": nested}
+    nested = records(marker)
     car = {**payloads.vehicle_entry("21MM", False), "vin": marker, "nested": nested}
     cloud = ToyotaCloud([car])
     cloud.telemetry[marker]["nested"] = nested
@@ -350,8 +354,13 @@ async def test_diagnostics_redact_nested_fields_without_mutating_inputs(fields, 
     )
     report = await async_get_config_entry_diagnostics(None, entry)
     assert marker not in json.dumps(report)
+    redacted = records(REDACTED)
+    assert report["config_entry"]["extra"] == redacted
+    if not outage:
+        assert report["vehicle_list"]["data"][0]["nested"] == redacted
+        assert report["telemetry"]["data"][0]["nested"] == redacted
     assert data["tokens"]["access_token"] == marker
-    assert items == [{field: marker} for field in fields]
+    assert data["extra"] == records(marker)
 
 
 @given(

@@ -348,12 +348,18 @@ def test_appsync_fallback_only_recovers_missing_sections(
         )
 
 
+FEATURE_FLAGS = st.fixed_dictionaries(
+    {
+        name: st.sampled_from([0, 1, 2, None])
+        for name in ("vehicleState", "remoteCommands", "remoteClimate", "chargeSetting")
+    }
+)
+
+
 @given(
     generation=st.sampled_from(list(ApiVehicleGeneration)),
     updates=st.lists(
-        st.tuples(
-            st.booleans(), st.sampled_from([None, 7, 10, 11]), st.sampled_from([0, 1, 2, None])
-        ),
+        st.tuples(st.booleans(), st.sampled_from([None, 7, 10, 11]), st.booleans(), FEATURE_FLAGS),
         min_size=1,
         max_size=10,
     ),
@@ -361,19 +367,27 @@ def test_appsync_fallback_only_recovers_missing_sections(
 def test_remote_access_changes_gate_commands_and_settings(generation, updates):
     vehicle = make_24mm_vehicle()
     vehicle._generation = generation
-    for subscribed, display, enabled in updates:
+    for subscribed, display, climate_capable, flags in updates:
         vehicle.update_metadata(
             has_remote_subscription=subscribed,
             remote_display=display,
-            extended_capabilities={"climateCapable": True},
-            feature_flags=dict.fromkeys(
-                ("vehicleState", "remoteCommands", "remoteClimate", "chargeSetting"), enabled
-            ),
+            remote_capabilities={"doorLockUnlockCapable": True},
+            extended_capabilities={"climateCapable": climate_capable},
+            feature_flags=flags,
         )
-        active = subscribed and display not in (10, 11) and enabled == 1
-        assert vehicle.supports_command(Command.Refresh) == active
-        assert vehicle.supports_climate_settings == active
-        assert vehicle.supports_charge_setting("targetLimit") == (active and vehicle.uses_appsync)
-        if not active:
-            assert not any(vehicle.supports_command(command) for command in Command)
-            assert not vehicle.supports_climate_schedules
+        active = subscribed and display not in (10, 11)
+        assert vehicle.supports_command(Command.Refresh) == (active and flags["vehicleState"] == 1)
+        commands = active and flags["remoteCommands"] == 1
+        assert vehicle.supports_command(Command.DoorLock) == commands
+        if not commands:
+            assert not any(
+                vehicle.supports_command(cmd) for cmd in Command if cmd != Command.Refresh
+            )
+        climate = active and climate_capable and flags["remoteClimate"] == 1
+        assert vehicle.supports_climate_settings == climate
+        assert vehicle.supports_climate_schedules == (
+            climate and generation not in (ApiVehicleGeneration.CY17, ApiVehicleGeneration.NG86)
+        )
+        assert vehicle.supports_charge_setting("targetLimit") == (
+            active and vehicle.uses_appsync and flags["chargeSetting"] == 1
+        )
