@@ -9,7 +9,7 @@ from typing import Any
 import aiohttp
 import voluptuous as vol
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
-from homeassistant.core import HomeAssistant, ServiceCall, callback
+from homeassistant.core import HassJob, HomeAssistant, ServiceCall, callback
 from homeassistant.exceptions import (
     ConfigEntryAuthFailed,
     ConfigEntryNotReady,
@@ -46,6 +46,7 @@ from .wake_policy import automatic_wake_due, record_vehicle_wake
 from .websocket_handler import ToyotaWebSocketHandler
 
 _LOGGER = logging.getLogger(__name__)
+SHUTDOWN_REFRESH_TIMEOUT = 5
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 PLATFORMS = [
     "binary_sensor",
@@ -395,6 +396,18 @@ async def async_setup_entry(hass: HomeAssistant, entry: ToyotaConfigEntry) -> bo
         del entry_data["password"]
         hass.config_entries.async_update_entry(entry, data=entry_data)
 
+    saved_tokens = entry.data["tokens"]
+
+    @callback
+    def update_tokens(tokens: dict[str, Any]) -> None:
+        nonlocal saved_tokens
+        # A new sign-in can replace the session before the old entry finishes unloading.
+        if entry.data["tokens"] != saved_tokens:
+            return
+        _LOGGER.debug("Tokens refreshed, updating ConfigEntry")
+        hass.config_entries.async_update_entry(entry, data={**entry.data, "tokens": tokens})
+        saved_tokens = tokens
+
     # Like the app's HTTP clients, send no cookies. Home Assistant closes this session on unload.
     session = async_create_clientsession(
         hass, cookie_jar=aiohttp.DummyCookieJar(), timeout=HTTP_TIMEOUT
@@ -402,14 +415,18 @@ async def async_setup_entry(hass: HomeAssistant, entry: ToyotaConfigEntry) -> bo
     client = ToyotaOneClient(
         ToyotaOneAuth(
             refresh_secs=-180,
-            initial_tokens=entry.data["tokens"],
-            callback=lambda tokens: update_tokens(tokens, hass, entry),
+            initial_tokens=saved_tokens,
+            callback=update_tokens,
             session=session,
         ),
         session=session,
     )
+    # Shutdown jobs run before HA cancels background polls and writes config entries.
+    entry.async_on_unload(
+        hass.async_add_shutdown_job(HassJob(client.auth.stop_refreshes), SHUTDOWN_REFRESH_TIMEOUT)
+    )
     try:
-        client.auth.set_tokens(entry.data["tokens"])
+        client.auth.set_tokens(saved_tokens)
         device_id = entry.data.get("device_id")
         if isinstance(device_id, str) and device_id:
             client.auth.set_device_id(device_id)
@@ -469,13 +486,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ToyotaConfigEntry) -> bo
     return True
 
 
-def update_tokens(tokens: dict[str, str], hass: HomeAssistant, entry: ConfigEntry):
-    _LOGGER.debug("Tokens refreshed, updating ConfigEntry")
-    data = dict(entry.data)
-    data["tokens"] = tokens
-    hass.config_entries.async_update_entry(entry, data=data)
-
-
 def _websocket_contexts(vehicles):
     return {
         vehicle.vin: {
@@ -514,11 +524,10 @@ async def async_unload_entry(hass: HomeAssistant, entry: ToyotaConfigEntry) -> b
 
     if unload_ok:
         runtime_data = getattr(entry, "runtime_data", None)
-        ws_handler = (
-            runtime_data.ws_handler if isinstance(runtime_data, ToyotaRuntimeData) else None
-        )
-        if ws_handler is not None:
-            await ws_handler.stop()
+        if isinstance(runtime_data, ToyotaRuntimeData):
+            # A reload can wait for the normal HTTP timeout before reusing the saved session.
+            await runtime_data.client.auth.stop_refreshes()
+            await runtime_data.ws_handler.stop()
 
     return unload_ok
 

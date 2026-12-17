@@ -1,7 +1,7 @@
 """Sanitized end-to-end coverage across all supported vehicle generations."""
 
 import types
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 from custom_components.toyota_na.diagnostics import async_get_config_entry_diagnostics
 from custom_components.toyota_na.vehicle import (
@@ -196,10 +196,8 @@ async def test_all_seven_supported_generations_discover_poll_command_and_refresh
 
 async def test_diagnostics_covers_all_seven_generations(hass, setup_vehicles):
     account = await setup_vehicles([])
-    client = _make_multi_gen_client()
-    account.entry.runtime_data.client = client
-
-    report = await async_get_config_entry_diagnostics(hass, account.entry)
+    with patch.object(account.entry.runtime_data, "client", _make_multi_gen_client()):
+        report = await async_get_config_entry_diagnostics(hass, account.entry)
 
     assert len(report["vehicle_list"]["data"]) == 7
     assert all(status is not None for status in report["vehicle_status"]["data"])

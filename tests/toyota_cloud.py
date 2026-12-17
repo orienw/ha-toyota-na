@@ -152,6 +152,7 @@ class ToyotaCloud:
         self.vehicles = vehicles
         self.session = Session(self)
         self.access_token = INITIAL_ACCESS_TOKEN
+        self.refresh_token = "test-refresh"
         self.refresh_works = True
         self.refreshes = 0
         # Vehicle readings Toyota returns, by VIN.
@@ -209,7 +210,7 @@ class ToyotaCloud:
         operation = body.get("operationName") if isinstance(body, dict) else None
         self.requests.append({"method": method, "path": path, "operation": operation})
         if url == ToyotaOneAuth.ACCESS_TOKEN_URL:
-            return self._refresh()
+            return self._refresh(body["refresh_token"])
         authorization = headers.get("AUTHORIZATION") or headers.get("Authorization") or ""
         if authorization != f"Bearer {self.access_token}":
             return 401, {"errors": [{"message": "Unauthorized"}]}
@@ -222,14 +223,16 @@ class ToyotaCloud:
             return self._graphql(operation, body.get("variables") or {})
         return 200, {"payload": self._rest(method, path, headers.get("VIN"))}
 
-    def _refresh(self):
-        if not self.refresh_works:
+    def _refresh(self, token):
+        # Rotate on receipt so a lost reply leaves the caller with a used token.
+        if not self.refresh_works or token != self.refresh_token:
             return 400, {"error": "invalid_grant"}
         self.refreshes += 1
         self.access_token = f"access-{self.refreshes}"
+        self.refresh_token = f"refresh-{self.refreshes}"
         return 200, {
             "access_token": self.access_token,
-            "refresh_token": f"refresh-{self.refreshes}",
+            "refresh_token": self.refresh_token,
             "id_token": jwt.encode(
                 {"sub": "test-guid", "aud": "oneappsdkclient"}, key="", algorithm="none"
             ),

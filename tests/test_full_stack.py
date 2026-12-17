@@ -4,11 +4,26 @@ Other integration tests replace the client, vehicles or WebSocket handler. These
 so they catch the seams between those parts: sign-in recovery, reauthentication and live updates.
 """
 
+import asyncio
+from datetime import timedelta
+
 import aiohttp
 import payloads
 import pytest
 from common import entity_id
+from ha_helpers import async_fire_time_changed
+from homeassistant.core import Context
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers.script import Script
+from homeassistant.util import dt as dt_util
+from toyota_cloud import Response
+
+from custom_components import toyota_na
+from custom_components.toyota_na import command_refresh
+from custom_components.toyota_na.auth import ToyotaOneAuth
+from custom_components.toyota_na.vehicle import RemoteRequestCommand
 
 APPSYNC_EV = payloads.vehicle_entry("24MM", True)
 APPSYNC_GAS = payloads.vehicle_entry("24MM", False)
@@ -147,6 +162,134 @@ async def test_revoked_access_token_is_refreshed_and_the_read_retried(hass, toyo
     assert entry.data["tokens"]["access_token"] == "access-1"
     assert odometer(hass, REST_GAS) == "12346"
     assert not reauth_started(hass)
+
+
+@pytest.fixture
+def pending_refresh(monkeypatch):
+    """Pause delivery after Toyota has already replaced the refresh token."""
+    issued = asyncio.Event()
+    deliver = asyncio.Event()
+    read_json = Response.json
+
+    async def delayed_reply(response, **kwargs):
+        if str(response.url) == ToyotaOneAuth.ACCESS_TOKEN_URL and response.status == 200:
+            issued.set()
+            await deliver.wait()
+        return await read_json(response, **kwargs)
+
+    monkeypatch.setattr(Response, "json", delayed_reply)
+    yield issued, deliver
+    deliver.set()
+
+
+@pytest.mark.parametrize(
+    ("action", "expected_token"),
+    [("shutdown", "refresh-1"), ("reload", "refresh-1"), ("reauth", "new-session")],
+)
+async def test_session_saved_when_a_poll_is_interrupted_during_token_refresh(
+    hass, hass_storage, toyota, pending_refresh, monkeypatch, action, expected_token
+):
+    if action == "reload":
+        # A reload can wait for the HTTP request even past HA's shutdown deadline.
+        monkeypatch.setattr(toyota_na, "SHUTDOWN_REFRESH_TIMEOUT", 0)
+    cloud, entry = await toyota([LEGACY_GAS])
+    issued, deliver = pending_refresh
+    cloud.revoke_access_token()
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(minutes=11))
+    await asyncio.wait_for(issued.wait(), 1)
+
+    hass.loop.call_later(0.05, deliver.set)
+    if action == "reauth":
+        tokens = {**entry.data["tokens"], "refresh_token": "new-session"}
+        hass.config_entries.async_update_entry(entry, data={**entry.data, "tokens": tokens})
+        assert await hass.config_entries.async_unload(entry.entry_id)
+    elif action == "reload":
+        assert await hass.config_entries.async_reload(entry.entry_id)
+        assert entry.runtime_data.client.auth.get_tokens()["refresh_token"] == cloud.refresh_token
+    await hass.async_stop(force=True)
+
+    assert cloud.refreshes == 1
+    assert entry.data["tokens"]["refresh_token"] == expected_token
+    [saved] = hass_storage["core.config_entries"]["data"]["entries"]
+    assert saved["entry_id"] == entry.entry_id
+    assert saved["data"]["tokens"] == entry.data["tokens"]
+
+
+async def assert_session_survives_cancellation(hass, entry, cloud, deliver):
+    deliver.set()
+    await poll(hass, entry)
+    assert entry.runtime_data.coordinator.last_update_success
+    assert not reauth_started(hass)
+    assert cloud.refreshes == 1
+    assert entry.data["tokens"]["refresh_token"] == cloud.refresh_token
+
+
+async def test_socket_drop_during_subscription_retry_keeps_the_session(
+    hass, toyota, pending_refresh
+):
+    cloud, entry = await toyota([APPSYNC_EV])
+    issued, deliver = pending_refresh
+    vin = APPSYNC_EV["vin"]
+    handler = entry.runtime_data.ws_handler
+    handler._retry_delays[vin] = 0
+    cloud.revoke_access_token()
+    cloud.socket._put(
+        {
+            "type": "error",
+            "id": cloud.subscriptions[vin],
+            "payload": {"errors": [{"errorType": "APPSYNC-AUTH-403", "message": "Unauthorized"}]},
+        }
+    )
+    await asyncio.wait_for(issued.wait(), 1)
+    retry = handler._retry_tasks[vin]
+    await cloud.socket.close()
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(retry, 1)
+
+    await assert_session_survives_cancellation(hass, entry, cloud, deliver)
+
+
+async def test_stopping_a_script_cancels_the_command_but_keeps_the_session(
+    hass, toyota, pending_refresh
+):
+    cloud, entry = await toyota([LEGACY_GAS])
+    issued, deliver = pending_refresh
+    [device] = dr.async_entries_for_config_entry(dr.async_get(hass), entry.entry_id)
+    action = {"action": "toyota_na.door_lock", "data": {"vehicle": device.id}}
+    script = Script(hass, cv.SCRIPT_SCHEMA([action]), "Lock doors", "script")
+    entry.runtime_data.client.auth._expires_at = 0
+    run = hass.async_create_task(script.async_run(context=Context()))
+    await asyncio.wait_for(issued.wait(), 1)
+    await asyncio.wait_for(script.async_stop(), 1)
+    with pytest.raises(asyncio.CancelledError):
+        await run
+
+    await assert_session_survives_cancellation(hass, entry, cloud, deliver)
+    assert not cloud.requested("/legacy/remote/command")
+
+
+@pytest.mark.parametrize("source", ["engine", "vehicle"])
+async def test_followup_timeout_keeps_the_session(
+    hass, toyota, pending_refresh, monkeypatch, source
+):
+    cloud, entry = await toyota([LEGACY_GAS])
+    issued, deliver = pending_refresh
+    coordinator = entry.runtime_data.coordinator
+    [vehicle] = coordinator.data
+    entry.runtime_data.client.auth._expires_at = 0
+    if source == "engine":
+        monkeypatch.setattr(command_refresh, "ENGINE_STATUS_INTERVAL", 0)
+        monkeypatch.setattr(command_refresh, "ENGINE_STATUS_TIMEOUT", 0.05)
+        await command_refresh.refresh_after_command(
+            coordinator, vehicle.vin, RemoteRequestCommand.EngineStart
+        )
+    else:
+        monkeypatch.setattr(command_refresh, "REFRESH_TIMEOUT", 0.05)
+        await command_refresh.follow_vehicle_refresh(
+            coordinator, vehicle, vehicle.status_observed_at, delay=0
+        )
+    assert issued.is_set()
+    await assert_session_survives_cancellation(hass, entry, cloud, deliver)
 
 
 async def test_revoked_access_token_is_refreshed_and_live_updates_resume(hass, toyota):

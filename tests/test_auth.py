@@ -143,6 +143,22 @@ class TokenStorageTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual("rotated", callback.call_args.args[0]["refresh_token"])
         self.assertEqual("unix", callback.call_args.args[0]["clock"])
 
+    async def test_shutdown_limits_the_wait_and_prevents_another_refresh(self):
+        auth = auth_module.ToyotaOneAuth()
+        auth._extract_tokens(self.token_response())
+        auth.refresh_tokens = AsyncMock(side_effect=asyncio.Event().wait)
+        pending = asyncio.create_task(auth.check_tokens(rejected_token="access"), eager_start=True)
+
+        async with asyncio.timeout(1):
+            with self.assertLogs(auth_module.__name__, level="WARNING"):
+                await auth.stop_refreshes(timeout=0)
+            with self.assertRaises(asyncio.CancelledError):
+                await pending
+
+        with self.assertRaisesRegex(RuntimeError, "stopping"):
+            await auth.check_tokens(rejected_token="access")
+        auth.refresh_tokens.assert_awaited_once()
+
     async def test_malformed_refresh_preserves_the_entire_saved_session(self):
         auth = auth_module.ToyotaOneAuth()
         auth._extract_tokens(self.token_response())

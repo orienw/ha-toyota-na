@@ -93,7 +93,8 @@ class ToyotaOneAuth:
         self._device_id = None
         self._code_verifier = None
         self.otp_callbacks: dict | None = None
-        self._token_lock = asyncio.Lock()
+        self._refresh_task: asyncio.Task[None] | None = None
+        self._stopping = False
         if initial_tokens:
             try:
                 self.set_tokens(initial_tokens)
@@ -159,16 +160,32 @@ class ToyotaOneAuth:
     def _generate_new_device_id(self):
         return f"{secrets.randbits(256):030x}"
 
+    async def stop_refreshes(self, timeout: float | None = None) -> None:
+        """Let a pending refresh save its replacement token before the session closes."""
+        self._stopping = True
+        task = self._refresh_task
+        if task is None or task.done():
+            return
+        _, pending = await asyncio.wait([task], timeout=timeout)
+        if pending:
+            _LOGGER.warning("Timed out waiting for Toyota token refresh during HA shutdown")
+            task.cancel()
+
+    def _refresh_finished(self, task: asyncio.Task[None]) -> None:
+        if self._refresh_task is task:
+            self._refresh_task = None
+        # A failed refresh may have lost all its waiters to cancellation.
+        if not task.cancelled():
+            task.exception()
+
     async def check_tokens(self, *, rejected_token=None):
-        """Serialize refreshes and cap expiry margins at 10% of token lifetime."""
-        lock = getattr(self, "_token_lock", None)
-        if lock is None:
-            lock = self._token_lock = asyncio.Lock()
-        async with lock:
+        """Share a refresh across callers and cap expiry margins at 10% of token lifetime."""
+        task = self._refresh_task
+        if task is None or task.done():
             if self._expires_at is None:
                 raise NotLoggedIn("No Toyota session is saved. Sign in again.")
             now = time.time()
-            if (
+            if not (
                 now >= self._expires_at
                 or (rejected_token is not None and self._access_token == rejected_token)
                 or self._refresh_secs == 0
@@ -183,10 +200,20 @@ class ToyotaOneAuth:
                     )
                 )
             ):
-                try:
-                    await self.refresh_tokens()
-                except LoginError as err:
-                    raise TokenExpired(str(err)) from err
+                return
+            if self._stopping:
+                raise RuntimeError(
+                    "Cannot refresh the Toyota session while the integration is stopping."
+                )
+            # Toyota can invalidate the old token before we receive the new one.
+            # Cancelling a caller must leave this account's refresh running.
+            task = self._refresh_task = asyncio.create_task(self.refresh_tokens(), eager_start=True)
+            task.add_done_callback(self._refresh_finished)
+
+        try:
+            await asyncio.shield(task)
+        except LoginError as err:
+            raise TokenExpired(str(err)) from err
 
     def _extract_tokens(self, response):
         """Replace tokens atomically, retaining fields omitted during refresh."""
