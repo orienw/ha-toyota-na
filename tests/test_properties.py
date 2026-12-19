@@ -139,6 +139,55 @@ def test_charging_commands_follow_the_latest_session(updates):
             )
 
 
+BLANK = [None, "", " "]
+PLUG_CODES = [12, 32, 36, 40, 45, 56, 60, 0, 999, "unplugged", "plugged_in", "unknown"]
+CONNECTOR_CODES = [2, 5, "disconnected", "connected", "locked", "unlocked", "unknown"]
+
+
+@given(
+    observations(
+        st.sampled_from([*BLANK, *PLUG_CODES, "unavailable", "no_controls"]),
+        st.sampled_from([*BLANK, *CONNECTOR_CODES]),
+        st.sampled_from([*BLANK, *CHARGING, "unplugged"]),
+        st.booleans(),
+    )
+)
+@example([(2, 12, 5, None, True), (3, "", " ", None, False), (1, 40, 5, None, False)]).via(
+    "blank and older updates cannot resolve a conflict"
+)
+def test_plugged_in_requires_agreement_in_the_latest_report(updates):
+    legacy, ev = make_17cy_vehicle(), make_24mm_vehicle()
+    rest, appsync = {}, {}
+    connected = {5, 32, 36, 40, 45, 56, 60, "locked", "connected", "plugged_in"}
+    connected.update({"charging", "charge_now", "resume_charging"})
+    disconnected = {2, 12, "disconnected", "unplugged"}
+    for minute, plug, connector, state, push in updates:
+        at = timestamp(minute)
+        info = {"plugStatus": plug, "connectorStatus": connector}
+        legacy._parse_electric_status(
+            {"vehicleInfo": {"acquisitionDatetime": at, "chargeInfo": info}}
+        )
+        charging = {
+            "lastUpdateDateTime": at,
+            "chargingState": state,
+            "connector": {"plugStatus": plug, "status": connector},
+        }
+        apply = ev.apply_pushed_status if push else ev.apply_graphql_status
+        apply({"electric": {"charging": charging}})
+
+        # A blank report says nothing. A conflicting or ambiguous one supersedes older data.
+        for vehicle, history, fields in (
+            (legacy, rest, (plug, connector)),
+            (ev, appsync, (plug, connector, state)),
+        ):
+            codes = set(fields).difference(BLANK)
+            if codes:
+                present = bool(codes & connected)
+                absent = bool(codes & disconnected)
+                history[minute] = present if present != absent else None
+            assert vehicle.plugged_in is (history[max(history)] if history else None)
+
+
 @given(
     observations(
         st.sampled_from([40, 56, 36, 12, 45, 60, 32, 999, None]),
