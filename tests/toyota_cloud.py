@@ -8,7 +8,9 @@ ones on refresh, and serves the AppSync WebSocket so tests can push vehicle stat
 import asyncio
 import copy
 import json
+from contextlib import contextmanager
 from types import SimpleNamespace
+from unittest.mock import patch
 from urllib.parse import urlsplit
 
 import aiohttp
@@ -54,6 +56,26 @@ class Response:
 
     async def __aexit__(self, *exc):
         return False
+
+
+@contextmanager
+def pause_token_refresh():
+    """Pause delivery after Toyota has already replaced the refresh token."""
+    issued = asyncio.Event()
+    deliver = asyncio.Event()
+    read_json = Response.json
+
+    async def delayed_reply(response, **kwargs):
+        if str(response.url) == ToyotaOneAuth.ACCESS_TOKEN_URL and response.status == 200:
+            issued.set()
+            await deliver.wait()
+        return await read_json(response, **kwargs)
+
+    with patch.object(Response, "json", delayed_reply):
+        try:
+            yield issued, deliver
+        finally:
+            deliver.set()
 
 
 class Socket:

@@ -13,9 +13,10 @@ from homeassistant import config_entries
 from homeassistant.components.diagnostics import REDACTED
 from hypothesis import example, given
 from hypothesis import strategies as st
-from toyota_cloud import ToyotaCloud
+from toyota_cloud import ToyotaCloud, pause_token_refresh
 
 from custom_components.toyota_na import ToyotaRuntimeData, async_remove_config_entry_device
+from custom_components.toyota_na.auth import ToyotaOneAuth
 from custom_components.toyota_na.config_flow import ToyotaNAConfigFlow
 from custom_components.toyota_na.const import DOMAIN
 from custom_components.toyota_na.diagnostics import TO_REDACT, async_get_config_entry_diagnostics
@@ -126,6 +127,61 @@ async def test_concurrent_requests_share_one_refresh_per_rejected_token(batches)
     with pytest.raises(TokenExpired):
         await client.get_user_vehicle_list()
     assert auth.get_tokens() == saved
+
+
+@given(
+    st.lists(
+        st.tuples(
+            st.lists(st.booleans(), min_size=1, max_size=5),
+            st.integers(0, 2),
+            st.sampled_from(["continue", "reload", "shutdown"]),
+        ),
+        min_size=1,
+        max_size=5,
+    )
+)
+@example([([True, True], 0, "reload"), ([False], 0, "continue")]).via(
+    "a reload keeps the replacement token even when every caller cancels"
+)
+async def test_cancelled_callers_leave_one_usable_session_after_refresh(batches):
+    cloud = ToyotaCloud([])
+    auth = cloud.make_client().auth
+    saved = []
+    auth._callback = saved.append
+    for attempt, (cancel, late, action) in enumerate(batches, 1):
+        rejected = cloud.access_token
+        with pause_token_refresh() as (issued, deliver):
+            async with asyncio.TaskGroup() as group:
+
+                def request():
+                    return group.create_task(
+                        auth.check_tokens(rejected_token=rejected), eager_start=True
+                    )
+
+                callers = [request() for _ in cancel]
+                assert issued.is_set()
+                for task, should_cancel in zip(callers, cancel, strict=True):
+                    if should_cancel:
+                        task.cancel()
+                await asyncio.sleep(0)
+                callers.extend(request() for _ in range(late))
+                if action != "continue":
+                    timeout = 5 if action == "shutdown" else None
+                    stopping = group.create_task(auth.stop_refreshes(timeout), eager_start=True)
+                    assert not stopping.done()
+                deliver.set()
+
+        assert [task.cancelled() for task in callers] == cancel + [False] * late
+        if action == "continue":
+            await auth.check_tokens(rejected_token=rejected)
+        assert cloud.refreshes == len(saved) == attempt
+        assert saved[-1] == auth.get_tokens()
+        assert saved[-1]["refresh_token"] == cloud.refresh_token
+        if action != "continue":
+            auth = ToyotaOneAuth(
+                initial_tokens=saved[-1], callback=saved.append, session=cloud.session
+            )
+        assert await auth.get_access_token() == cloud.access_token
 
 
 @given(

@@ -18,11 +18,10 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.script import Script
 from homeassistant.util import dt as dt_util
-from toyota_cloud import Response
+from toyota_cloud import pause_token_refresh
 
 from custom_components import toyota_na
 from custom_components.toyota_na import command_refresh
-from custom_components.toyota_na.auth import ToyotaOneAuth
 from custom_components.toyota_na.vehicle import RemoteRequestCommand
 
 APPSYNC_EV = payloads.vehicle_entry("24MM", True)
@@ -165,21 +164,9 @@ async def test_revoked_access_token_is_refreshed_and_the_read_retried(hass, toyo
 
 
 @pytest.fixture
-def pending_refresh(monkeypatch):
-    """Pause delivery after Toyota has already replaced the refresh token."""
-    issued = asyncio.Event()
-    deliver = asyncio.Event()
-    read_json = Response.json
-
-    async def delayed_reply(response, **kwargs):
-        if str(response.url) == ToyotaOneAuth.ACCESS_TOKEN_URL and response.status == 200:
-            issued.set()
-            await deliver.wait()
-        return await read_json(response, **kwargs)
-
-    monkeypatch.setattr(Response, "json", delayed_reply)
-    yield issued, deliver
-    deliver.set()
+def pending_refresh():
+    with pause_token_refresh() as events:
+        yield events
 
 
 @pytest.mark.parametrize(
