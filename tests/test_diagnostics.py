@@ -4,6 +4,7 @@ import json
 from unittest.mock import AsyncMock, MagicMock
 
 import aiohttp
+import payloads
 import pytest
 from common import FakeVehicle
 from ha_helpers import get_diagnostics_for_config_entry
@@ -261,6 +262,60 @@ async def test_notification_history_keeps_only_structured_fields(diagnostics):
         result["vehicle_status"]["data"]
         == [dict.fromkeys(("lat", "lon", "latitude", "longitude"), REDACTED)] * 2
     )
+
+
+ERROR_TEXT = "No access for JTHTESTVIN0000001 owner@example.com"
+ERROR_MESSAGES = [
+    {
+        "responseCode": "ONE-GLOBAL-RS-10000",
+        "description": ERROR_TEXT,
+        "detailedDescription": ERROR_TEXT,
+    },
+    {"responseCode": ERROR_TEXT},
+    ERROR_TEXT,
+]
+
+
+# The routed 21MM status read unwraps the error's status, and the 17CY one doesn't.
+@pytest.mark.parametrize("generation", ["17CY", "21MM"])
+async def test_errors_in_vehicle_readings_keep_codes_but_not_text(
+    hass, hass_client, toyota, generation
+):
+    _, entry = await toyota([payloads.vehicle_entry(generation, False)])
+    client = entry.runtime_data.client
+    request = client.api_request
+
+    async def api_request(method, endpoint, *args, **kwargs):
+        if endpoint.endswith(("/status", "/engine-status", "/telemetry")):
+            return {"status": {"messages": ERROR_MESSAGES}}
+        return await request(method, endpoint, *args, **kwargs)
+
+    client.api_request = api_request
+    result = await get_diagnostics_for_config_entry(hass, hass_client, entry)
+
+    assert ERROR_TEXT not in json.dumps(result)
+    for section in ("vehicle_status", "telemetry", "engine_status"):
+        assert result[section]["data"] == [{"error": ["ONE-GLOBAL-RS-10000"]}]
+
+
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        ({"status": {"messages": {"description": ERROR_TEXT}}}, {"error": []}),
+        (
+            {"status": "error", "code": 500, "message": ERROR_TEXT, "errors": [ERROR_TEXT]},
+            {"status": "error", "code": 500, "message": REDACTED, "errors": REDACTED},
+        ),
+        ([ERROR_TEXT], {"unexpected": "list"}),
+        (ERROR_TEXT, {"unexpected": "str"}),
+        ({}, {}),
+        (None, None),
+    ],
+)
+async def test_unusual_error_bodies_keep_no_text(diagnostics, body, expected):
+    _, result = await diagnostics([{"vin": "TESTVIN", "generation": "17CY"}], get_telemetry=body)
+    assert ERROR_TEXT not in json.dumps(result)
+    assert result["telemetry"]["data"] == [expected]
 
 
 def failure(error, code=None):

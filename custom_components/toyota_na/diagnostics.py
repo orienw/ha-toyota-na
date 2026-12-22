@@ -62,6 +62,8 @@ TO_REDACT = {
     "longitude",
     "lat",  # notification history
     "lon",
+    "message",  # Toyota's error text
+    "errors",
 }
 # Notification fields that describe an item without Toyota's text or location.
 _NOTIFICATION_FIELDS = (
@@ -74,6 +76,25 @@ _NOTIFICATION_FIELDS = (
     "notificationDate",
     "isRead",
 )
+
+
+def _without_error_text(response: Any) -> Any:
+    """Keep the codes of an error Toyota sent with HTTP 200, but not its text."""
+    if response is None:
+        return None
+    if not isinstance(response, dict):
+        return {"unexpected": type(response).__name__}
+    status = response.get("status")
+    error = status if isinstance(status, dict) else response
+    if "messages" not in error:
+        return response
+    messages = error["messages"] if isinstance(error["messages"], list) else []
+    codes = [message.get("responseCode") for message in messages if isinstance(message, dict)]
+    return {
+        "error": [
+            code for code in codes if isinstance(code, str) and TOYOTA_ERROR_CODE.fullmatch(code)
+        ]
+    }
 
 
 async def async_get_config_entry_diagnostics(
@@ -206,9 +227,9 @@ async def async_get_config_entry_diagnostics(
                 err,
             )
 
-        vehicle_status.append(user_vehicle_status)
-        telemetry.append(user_telemetry)
-        engine_status.append(user_engine_status)
+        vehicle_status.append(_without_error_text(user_vehicle_status))
+        telemetry.append(_without_error_text(user_telemetry))
+        engine_status.append(_without_error_text(user_engine_status))
         electric_status.append(user_electric_status)
         climate_settings.append(getattr(vehicles.get(vin), "climate_settings", None) or None)
         climate_schedules.append(getattr(vehicles.get(vin), "climate_schedules", None) or None)
