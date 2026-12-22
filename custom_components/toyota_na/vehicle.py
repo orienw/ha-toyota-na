@@ -513,6 +513,13 @@ class ToyotaVehicle:
         return self._remote_display in (10, 11)
 
     @property
+    def _remote_status_ended(self) -> bool:
+        """Toyota's app stops reading REST status once Remote Connect is cancelled or expires."""
+        return (
+            not self.uses_appsync and not self.subscribed and self._remote_display in (2, 3, 8, 9)
+        )
+
+    @property
     def api_generation(self) -> str:
         """Return the generation string reported by vehicle discovery."""
         return self._generation.value
@@ -797,7 +804,9 @@ class ToyotaVehicle:
         except Exception as e:
             _LOGGER.debug("Error fetching vehicle health: %s", e)
 
-    async def _read_vehicle_status(self) -> bool:
+    async def _read_vehicle_status(self) -> bool | None:
+        if self._remote_status_ended:
+            return None
         status = await fetch_vehicle_status(
             self._client,
             self._transport,
@@ -836,7 +845,9 @@ class ToyotaVehicle:
             except Exception as err:
                 _LOGGER.debug("Post-refresh read failed: %s", err)
 
-    async def _read_engine_status(self) -> bool:
+    async def _read_engine_status(self) -> bool | None:
+        if self._remote_status_ended:
+            return None
         previous = self._features.get(VehicleFeatures.RemoteStartStatus)
         status = await fetch_engine_status(
             self._client,

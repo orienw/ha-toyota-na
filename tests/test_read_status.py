@@ -201,3 +201,58 @@ async def test_vehicle_status_readings_stand_in_for_an_empty_telemetry_report(ha
     cloud.telemetry[vin] = {**payloads.telemetry(1), "lastTimestamp": "2026-09-15T12:50:00Z"}
     await poll(hass, entry)
     assert states() == ["79", "249", "12346", "2026-09-15T12:50:00+00:00"]
+
+
+async def test_rest_status_is_not_requested_after_remote_connect_ends(hass, toyota):
+    rest = [payloads.vehicle_entry(name, False) for name in ("17CY", "17CYPLUS", "21MM", "NG86")]
+    appsync = payloads.vehicle_entry("24MM", False)
+    cloud, entry = await toyota([*rest, appsync])
+    vins = [car["vin"] for car in rest]
+    problems = [entity_id(hass, "binary_sensor", f"{vin}.Data Update Problem") for vin in vins]
+    doors = [entity_id(hass, "binary_sensor", f"{vin}.Front Driver Door") for vin in vins]
+    odometers = [entity_id(hass, "sensor", f"{vin}.Odometer") for vin in vins]
+
+    def states(entities):
+        return {hass.states.get(entity).state for entity in entities}
+
+    async def status_requests():
+        cloud.requests.clear()
+        await poll(hass, entry)
+        paths = [request["path"] for request in cloud.requests]
+        return (
+            sum(path.endswith("status") and "remote" in path for path in paths),
+            sum(request["operation"] == "GetVehicleStatus" for request in cloud.requests),
+        )
+
+    def account(remote_display, subscription):
+        for car in cloud.vehicles:
+            car["remoteDisplay"] = remote_display
+            car["remoteSubscriptionStatus"] = subscription
+
+    assert await status_requests() == (8, 1)
+
+    # Failures from before it ended no longer count as a problem.
+    for vin in vins:
+        cloud.engine_status[vin] = None
+    for _ in range(3):
+        await poll(hass, entry)
+    assert states(problems) == {"on"}
+    for remote_display in (2, 3, 8, 9):
+        account(remote_display, "INACTIVE")
+        for vin in vins:
+            cloud.telemetry[vin] = payloads.telemetry(remote_display)
+        assert await status_requests() == (0, 1)
+        assert states(problems) == {"off"}
+        assert states(doors) == {"off"}
+        assert states(odometers) == {str(12345 + remote_display)}
+
+    # Other inactive states, or an account Toyota still calls active, keep reading.
+    for remote_display, subscription in ((5, "INACTIVE"), (None, "INACTIVE"), (9, "ACTIVE")):
+        account(remote_display, subscription)
+        assert await status_requests() == (8, 1)
+
+    account(7, "ACTIVE")
+    for vin in vins:
+        cloud.rest_status[vin] = payloads.rest_status(1)
+    assert await status_requests() == (8, 1)
+    assert states(doors) == {"on"}

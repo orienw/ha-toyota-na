@@ -300,6 +300,12 @@ expired`). When Toyota requires action in its app, such as authorizing remote
 access or renewing a subscription, Home Assistant raises a repair that clears
 automatically once the vehicle reports active.
 
+When Remote Connect expires or is cancelled, Home Assistant stops requesting
+vehicle status and engine status, as Toyota's app does, except on `24MM` and
+`26BEV` vehicles. Doors, locks, and other readings from those reports stop
+updating until you renew. Telemetry, tire pressure, and health readings
+continue.
+
 If Toyota reports a vehicle as stolen, all commands and controls (including
 **Refresh Status** and climate/charging settings) become unavailable and
 scheduled wakes stop, matching Toyota's app. The last reported data, including
