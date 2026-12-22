@@ -2048,9 +2048,8 @@ class ToyotaVehicle:
             options[option],
             self.region,
         )
-        self.apply_graphql_status(
-            await self._client.graphql_get_vehicle_status(self.vin, self.backdoor_type, self.region)
-        )
+        # Toyota accepted the change, so a failed read here isn't a failed change.
+        await self._poll("vehicle_status", self._read_vehicle_status)
 
     async def send_extended_command(self, command: RemoteRequestCommand) -> None:
         command_name, _ = self._EXTENDED_COMMANDS[command]

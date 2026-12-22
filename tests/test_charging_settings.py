@@ -19,6 +19,7 @@ from custom_components.toyota_na.charging_helpers import (
     charge_options,
     current_charge_option,
 )
+from custom_components.toyota_na.exceptions import LoginError
 from custom_components.toyota_na.vehicle import (
     ApiVehicleGeneration,
     RemoteRequestCommand,
@@ -119,6 +120,35 @@ async def test_missing_charging_response_is_an_operational_error(hass, setup_veh
         await select_option(hass, select_id(hass, "targetLimit"), "90%")
     assert type(raised.value) is HomeAssistantError
     client.update_charge_settings.assert_not_awaited()
+
+
+async def test_failed_read_after_an_accepted_change_is_not_reported_as_a_failure(
+    hass, setup_vehicles, subtests
+):
+    client = types.SimpleNamespace(
+        graphql_get_vehicle_status=AsyncMock(), update_charge_settings=AsyncMock()
+    )
+    vehicle = make_24mm_vehicle(client)
+    vehicle.apply_graphql_status(status())
+    await setup_vehicles([vehicle])
+    select = select_id(hass, "targetLimit")
+    for failure in (
+        TimeoutError(),
+        aiohttp.ClientConnectionError("Connection lost"),
+        RuntimeError("Toyota GraphQL request failed"),
+    ):
+        with subtests.test(failure=type(failure)):
+            client.update_charge_settings.reset_mock()
+            client.graphql_get_vehicle_status.side_effect = [status(), failure]
+            await select_option(hass, select, "90%")
+            client.update_charge_settings.assert_awaited_once()
+            assert hass.states.get(select).state == "80%"
+
+    # A rejected sign-in still needs attention.
+    client.graphql_get_vehicle_status.side_effect = [status(), LoginError("Sign in again")]
+    with pytest.raises(HomeAssistantError, match="Sign in again"):
+        await select_option(hass, select, "90%")
+    assert hass.states.get(select).state == "unavailable"
 
 
 async def test_choices_follow_enabled_metadata_and_special_wire_values():
