@@ -12,6 +12,7 @@ import voluptuous as vol
 from aiohttp import ClientConnectionError
 from common import entity_id, make_vehicle
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.util.unit_system import METRIC_SYSTEM, US_CUSTOMARY_SYSTEM
 
 from custom_components.toyota_na import client as client_module
 from custom_components.toyota_na.climate_helpers import climate_parameters
@@ -62,6 +63,13 @@ SETTINGS = {
         operation("futureSetting", ("futureParameter", True, True)),
     ],
     "futureMetadata": {"preserve": True},
+}
+FAHRENHEIT = {
+    "temperature": 72,
+    "temperatureUnit": "F",
+    "minTemp": 65,
+    "maxTemp": 85,
+    "tempInterval": 1,
 }
 CONTROLS = {
     "Climate Temperature": "number",
@@ -172,6 +180,34 @@ class TestClimateControls:
             fan.attributes["max"],
             fan.attributes["step"],
         ) == ("2", 0, 5, 1)
+
+    @pytest.mark.parametrize(
+        ("units", "settings", "expected"),
+        [
+            # A vehicle in Celsius from 18 to 30 by 0.5, with Home Assistant in Fahrenheit.
+            (US_CUSTOMARY_SYSTEM, {}, {65: 18.5, 68: 20, 72: 22, 73: 23, 86: 30}),
+            # A vehicle in Fahrenheit from 65 to 85 by 1, with Home Assistant in Celsius.
+            (METRIC_SYSTEM, FAHRENHEIT, {18.5: 65, 20: 68, 21: 70, 22: 72, 29: 84, 30: 85}),
+            (METRIC_SYSTEM, {}, {18: 18, 22.5: 22.5, 30: 30}),
+            (US_CUSTOMARY_SYSTEM, FAHRENHEIT, {65: 65, 72: 72, 85: 85}),
+        ],
+    )
+    async def test_temperature_lands_on_the_vehicles_step_in_either_unit(
+        self, hass, controls, units, settings, expected
+    ):
+        cloud = controls.cloud
+        hass.config.units = units
+        cloud.server.update(settings)
+        await controls.vehicle.update_climate()
+        await controls.push()
+        for value, saved in expected.items():
+            await controls.set_value("Climate Temperature", value)
+            assert cloud.server["temperature"] == saved
+
+    async def test_off_step_temperature_in_the_vehicles_unit_is_rejected(self, controls):
+        with pytest.raises(ServiceValidationError):
+            await controls.set_value("Climate Temperature", 22.3)
+        controls.cloud.update_climate_settings.assert_not_awaited()
 
     async def test_airflow_change_preserves_seats_defrosters_and_unknown_settings(self, controls):
         cloud = controls.cloud
