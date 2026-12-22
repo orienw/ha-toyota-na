@@ -1250,7 +1250,8 @@ class ToyotaVehicle:
             )
             self._observe_status_time(location_time)
 
-        # The same readings as v2/telemetry, which Toyota can leave empty.
+        # v2/telemetry can be empty or older. When both are from the same time it wins,
+        # since Toyota's app shows that one.
         has_telemetry = False
         telemetry = vehicle_status.get("telemetry")
         for key, feature, default_unit in (
@@ -1261,6 +1262,8 @@ class ToyotaVehicle:
             reading = telemetry.get(key) if isinstance(telemetry, dict) else None
             if isinstance(reading, dict) and reading.get("value") is not None:
                 has_telemetry = True
+                if observed_at and observed_at == self._feature_timestamps.get((feature, "value")):
+                    continue
                 self._store_numeric(
                     feature, reading["value"], reading.get("unit") or default_unit, observed_at
                 )

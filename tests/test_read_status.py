@@ -174,6 +174,12 @@ async def test_vehicle_status_readings_stand_in_for_an_empty_telemetry_report(ha
 
     assert states() == ["80", "250", "12345", "2026-09-15T12:00:00+00:00"]
 
+    # Telemetry wins when both reports are from the same time.
+    cloud.telemetry[vin]["lastTimestamp"] = "2026-09-15T12:00:00Z"
+    report("00", fugage=99, rage=99, odo=99)
+    await poll(hass, entry)
+    assert states() == ["80", "250", "12345", "2026-09-15T12:00:00+00:00"]
+
     cloud.telemetry[vin] = {}
     report(30, fugage=43, rage=233, odo=13011)
     await poll(hass, entry)
