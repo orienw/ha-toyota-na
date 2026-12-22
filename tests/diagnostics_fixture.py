@@ -7,7 +7,8 @@ integration against it instead of against payloads written from the app. To add 
     pytest tests/test_reported_vehicles.py --snapshot-update
 
 Read the new file in `tests/fixtures/diagnostics/` before committing it. Home Assistant has already
-redacted identifiers, but Toyota's free text is kept. Then read the new snapshot: it is what the
+redacted identifiers, but Toyota's free text is kept, and older versions redacted fewer of them. Trim
+the vehicle's `entry` to what the integration reads. Then read the new snapshot: it is what the
 integration makes of that vehicle.
 
 A fixture's test runs at the fixture's `recorded` time, so readings are as old as the reporter saw

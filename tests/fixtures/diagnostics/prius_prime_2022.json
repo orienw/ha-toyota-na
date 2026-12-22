@@ -1,0 +1,459 @@
+{
+  "recorded": "2024-10-23T02:45:00+00:00",
+  "options": {},
+  "vehicles": [
+    {
+      "entry": {
+        "vin": "REPORTED000000000",
+        "modelYear": "2022",
+        "modelName": "PRIUS PRIME LE",
+        "region": "US",
+        "generation": "17CYPLUS",
+        "brand": "T",
+        "subscriptionStatus": "SUBSCRIBED",
+        "evVehicle": true,
+        "remoteSubscriptionStatus": "ACTIVE",
+        "remoteDisplay": "7",
+        "remoteServiceCapabilities": {
+          "hazardCapable": false,
+          "estartStopCapable": false,
+          "guestDriverCapable": false,
+          "vehicleFinderCapable": false,
+          "dlockUnlockCapable": false
+        },
+        "extendedCapabilities": {
+          "remoteEngineStartStop": false,
+          "remoteEConnectCapable": true,
+          "doorLockUnlockCapable": false,
+          "frontDriverDoorLockStatus": true,
+          "frontPassengerDoorLockStatus": true,
+          "rearDriverDoorLockStatus": true,
+          "rearPassengerDoorLockStatus": true,
+          "frontDriverDoorOpenStatus": true,
+          "frontPassengerDoorOpenStatus": true,
+          "rearDriverDoorOpenStatus": true,
+          "rearPassengerDoorOpenStatus": true,
+          "frontDriverDoorWindowStatus": false,
+          "frontPassengerDoorWindowStatus": false,
+          "rearDriverDoorWindowStatus": false,
+          "rearPassengerDoorWindowStatus": false,
+          "rearHatchRearWindow": false,
+          "moonroof": false,
+          "powerWindowsCapable": false,
+          "hazardCapable": false,
+          "hornCapable": false,
+          "lightsCapable": false,
+          "climateCapable": false,
+          "climateTemperatureControlFull": false,
+          "climateTemperatureControlLimited": false,
+          "frontDriverSeatHeater": false,
+          "frontPassengerSeatHeater": false,
+          "rearDriverSeatHeater": false,
+          "rearPassengerSeatHeater": false,
+          "frontDriverSeatVentilation": false,
+          "frontPassengerSeatVentilation": false,
+          "rearDriverSeatVentilation": false,
+          "rearPassengerSeatVentilation": false,
+          "steeringHeater": false,
+          "mirrorHeater": false,
+          "frontDefogger": false,
+          "rearDefogger": false,
+          "vehicleFinder": false,
+          "guestDriver": true,
+          "buzzerCapable": false,
+          "trunkLockUnlockCapable": false,
+          "evChargeStationsCapable": true,
+          "fcvStationsCapable": false,
+          "lastParkedCapable": false,
+          "acScheduling": false,
+          "chargeManagement": true,
+          "nextCharge": true,
+          "weeklyCharge": false,
+          "powerTailgateCapable": false
+        },
+        "fuelType": "I",
+        "features": {
+          "achPayment": 0,
+          "addServiceRecord": 1,
+          "autoDrive": 0,
+          "cdas": 0,
+          "cerence": 0,
+          "collisionAssistance": 0,
+          "connectedCard": 1,
+          "connectedSupport": 1,
+          "criticalAlert": 1,
+          "dashboardLights": 1,
+          "dealerAppointment": 1,
+          "digitalKey": 0,
+          "disableOneTimePayment": 0,
+          "disableRecurringPayment": 0,
+          "dkChat": 0,
+          "doorLockCapable": 0,
+          "driverCompanion": 0,
+          "driverScore": 1,
+          "dtcAccess": 0,
+          "dynamicNavi": 0,
+          "ecoHistory": 0,
+          "ecoRanking": 0,
+          "evBattery": 1,
+          "evChargeStation": 1,
+          "evPublicChargingControl": 0,
+          "evRemoteServices": 1,
+          "evSwap": 0,
+          "evTimerSettings": 1,
+          "evVehicleStatus": 1,
+          "financialServices": 0,
+          "financialServicesV2": 1,
+          "flexRental": 1,
+          "howToVideos": 0,
+          "hybridPulse": 0,
+          "hybridTrips": 0,
+          "importantMessage": 0,
+          "insurance": 1,
+          "lastParked": 1,
+          "lcfs": 1,
+          "linkedAccounts": 0,
+          "maintenanceTimeline": 1,
+          "marketingCard": 0,
+          "marketingConsent": 0,
+          "masterConsentEditable": 1,
+          "multiDayCharging": 0,
+          "myDestination": 0,
+          "ownersManual": 1,
+          "paidProduct": 1,
+          "parking": 0,
+          "personalizedSettings": 0,
+          "proXSeats": 0,
+          "recentTrip": 1,
+          "remoteDtc": 0,
+          "remoteParking": 0,
+          "remoteService": 1,
+          "roadsideAssistance": 1,
+          "safetyRecall": 1,
+          "scheduleMaintenance": 1,
+          "serviceHistory": 1,
+          "serviceShopAdvancedSearch": 1,
+          "shopGenuineParts": 1,
+          "ssaDownload": 0,
+          "sxmRadio": 1,
+          "telemetry": 1,
+          "tff": 1,
+          "tirePressure": 1,
+          "v1g": 0,
+          "vaSetting": 0,
+          "vehicleDiagnostic": 1,
+          "vehicleHealthReport": 1,
+          "vehicleSpecifications": 1,
+          "vehicleStatus": 1,
+          "wallet": 0,
+          "wattTime": 1,
+          "wifi": 1,
+          "wifiTrialReminderCard": 0,
+          "xcapp": 0,
+          "xcappV2": 0
+        },
+        "remoteSubscriptionExists": true,
+        "capabilities": [
+          {
+            "name": "Can300",
+            "value": true
+          },
+          {
+            "name": "EvRemoteService",
+            "value": true
+          },
+          {
+            "name": "RemoteAuthorizable",
+            "value": true
+          },
+          {
+            "name": "SafetyConnect",
+            "value": true
+          },
+          {
+            "name": "ServiceConnectFull",
+            "value": true
+          },
+          {
+            "name": "SxmAudio",
+            "value": true
+          },
+          {
+            "name": "Wifi",
+            "value": true
+          },
+          {
+            "name": "androidAutoCapable",
+            "value": true
+          },
+          {
+            "name": "carplayStandardCapable",
+            "value": true
+          }
+        ]
+      },
+      "vehicle_status": {
+        "vehicleStatus": [
+          {
+            "category": "Driver Side",
+            "displayOrder": 1,
+            "sections": [
+              {
+                "section": "Door",
+                "values": [
+                  {
+                    "value": "Closed",
+                    "status": 0
+                  },
+                  {
+                    "value": "Unlocked",
+                    "status": 1
+                  }
+                ]
+              },
+              {
+                "section": "Rear Door",
+                "values": [
+                  {
+                    "value": "Closed",
+                    "status": 0
+                  },
+                  {
+                    "value": "Unlocked",
+                    "status": 1
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "category": "Passenger Side",
+            "displayOrder": 2,
+            "sections": [
+              {
+                "section": "Door",
+                "values": [
+                  {
+                    "value": "Closed",
+                    "status": 0
+                  },
+                  {
+                    "value": "Unlocked",
+                    "status": 1
+                  }
+                ]
+              },
+              {
+                "section": "Rear Door",
+                "values": [
+                  {
+                    "value": "Closed",
+                    "status": 0
+                  },
+                  {
+                    "value": "Unlocked",
+                    "status": 1
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "category": "Other",
+            "displayOrder": 3,
+            "sections": [
+              {
+                "section": "Hood",
+                "values": [
+                  {
+                    "value": "Closed",
+                    "status": 0
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "category": "Trip Details",
+            "displayOrder": 4,
+            "sections": [
+              {
+                "section": "Trip A",
+                "values": [
+                  {
+                    "value": "4953.7 miles",
+                    "status": 0
+                  }
+                ]
+              },
+              {
+                "section": "Trip B",
+                "values": [
+                  {
+                    "value": "4953.7 miles",
+                    "status": 0
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "telemetry": {
+          "fugage": {
+            "value": 43.0,
+            "unit": "%"
+          },
+          "rage": {
+            "value": 233.0,
+            "unit": "Mile"
+          },
+          "odo": {
+            "value": 13011.0,
+            "unit": "Mile"
+          }
+        },
+        "occurrenceDate": "2024-10-22T23:52:52Z",
+        "cautionOverallCount": 4,
+        "latitude": 0.0,
+        "longitude": 0.0,
+        "locationAcquisitionDatetime": "2024-10-22T22:41:24Z"
+      },
+      "telemetry": {
+        "vin": "REPORTED000000000",
+        "lastTimestamp": "2024-10-22T23:52:52Z",
+        "tirePressureTimestamp": "2024-10-20T21:35:31Z",
+        "displayNextService": false,
+        "fuelLevel": 43,
+        "odometer": {
+          "value": 13011,
+          "unit": "mi",
+          "displayName": "odometer"
+        },
+        "sunRoof": 0,
+        "speed": {
+          "value": 0.0,
+          "unit": "km/h"
+        },
+        "flTirePressure": {
+          "value": 36,
+          "unit": "psi",
+          "displayLowTirePressureWarning": false
+        },
+        "frTirePressure": {
+          "value": 35,
+          "unit": "psi",
+          "displayLowTirePressureWarning": false
+        },
+        "rlTirePressure": {
+          "value": 34,
+          "unit": "psi",
+          "displayLowTirePressureWarning": false
+        },
+        "rrTirePressure": {
+          "value": 35,
+          "unit": "psi",
+          "displayLowTirePressureWarning": false
+        },
+        "spareTirePressure": null,
+        "driverWindow": 2,
+        "passengerWindow": 2,
+        "rlWindow": 2,
+        "rrWindow": 2,
+        "nextService": {
+          "value": 1989,
+          "unit": "mi"
+        },
+        "tripA": {
+          "value": 4953,
+          "unit": "mi",
+          "displayName": "tripA"
+        },
+        "tripB": {
+          "value": 4953,
+          "unit": "mi",
+          "displayName": "tripB"
+        },
+        "distanceToEmpty": {
+          "value": 233,
+          "unit": "mi",
+          "displayName": "distanceToEmpty"
+        },
+        "displayDistanceToEmpty": true,
+        "parkingNotes": null,
+        "vehicleLocation": {
+          "displayName": "Last Parked",
+          "latitude": 0.0,
+          "longitude": 0.0,
+          "locationAcquisitionDatetime": "2024-10-22T23:52:52Z"
+        },
+        "avgFuelConsumption": null,
+        "pvlEligible": false
+      },
+      "engine_status": {
+        "vin": "REPORTED000000000",
+        "status": "0"
+      },
+      "electric_status": {
+        "returnCode": "000000",
+        "positionInfo": {
+          "acquisitionDatetime": "2024-10-22T22:41:24Z",
+          "longitude": 0.0,
+          "latitude": 0.0
+        },
+        "vehicleInfo": {
+          "acquisitionDatetime": "2024-10-22T23:53:17Z",
+          "remoteHvacInfo": {
+            "remoteHvacMode": 0,
+            "remoteHvacProhibitionSignal": 1,
+            "temperaturelevel": 35,
+            "settingTemperature": 72.0,
+            "blowerStatus": 1,
+            "frontDefoggerStatus": 0,
+            "rearDefoggerStatus": 0,
+            "frontSeatHeaterStatus": null,
+            "rearSeatHeaterStatus": null,
+            "steeringHeaterStatus": null,
+            "temperatureDisplayFlag": null
+          },
+          "chargeInfo": {
+            "plugStatus": 45,
+            "plugInHistory": 33,
+            "remainingChargeTime": 65535,
+            "evTravelableDistance": 47.5,
+            "evTravelableDistanceSubtractionRate": 7,
+            "evDistanceAC": 27.0,
+            "evDistance": 29.0,
+            "evDistanceUnit": "mi",
+            "chargeRemainingAmount": 100,
+            "chargeType": 15,
+            "chargeWeek": 0,
+            "chargeStartTime": "42:35",
+            "chargeEndTime": "42:35",
+            "connectorStatus": 4,
+            "batteryPowerSupplyPossibleTime": null,
+            "gasolinePowerSupplyPossibleTime": null,
+            "fuelGage": null,
+            "fuelGageStatus": null,
+            "gasolineTravelableDistance": 233,
+            "gasolineTravelableDistanceUnit": 2
+          },
+          "timerChargeInfo": null,
+          "maxNoOfChargeSchedules": null,
+          "solarPowerGenerationInfo": {
+            "solarInfoAvailable": null,
+            "solarCumulativeEvTravelableDistance": null,
+            "solarCumulativePowerGeneration": null,
+            "monthlySolarCumulativePowerGeneration": null
+          },
+          "odometerInformation": null,
+          "driveMonitorDisplayRange": null
+        }
+      },
+      "climate_settings": null,
+      "climate_schedules": null,
+      "tire_pressure": null,
+      "vehicle_health": null,
+      "notification_history": null
+    }
+  ]
+}
