@@ -152,3 +152,46 @@ async def test_health_alert_counts_actual_reads_and_recovers(hass, toyota, monke
     clock.monotonic.return_value = 14400
     await poll(hass, entry)
     assert hass.states.get(problem).state == "off"
+
+
+async def test_vehicle_status_readings_stand_in_for_an_empty_telemetry_report(hass, toyota):
+    car = payloads.vehicle_entry("21MM", False)
+    vin = car["vin"]
+    cloud, entry = await toyota([car])
+    names = ("Fuel Level", "Distance To Empty", "Odometer", "Last Update Timestamp")
+
+    def states():
+        return [hass.states.get(entity_id(hass, "sensor", f"{vin}.{name}")).state for name in names]
+
+    def report(minute, **telemetry):
+        cloud.rest_status[vin] = {
+            "occurrenceDate": f"2026-09-15T12:{minute}:00Z",
+            "telemetry": {
+                key: {"value": value, "unit": "%" if key == "fugage" else "Mile"}
+                for key, value in telemetry.items()
+            },
+        }
+
+    assert states() == ["80", "250", "12345", "2026-09-15T12:00:00+00:00"]
+
+    cloud.telemetry[vin] = {}
+    report(30, fugage=43, rage=233, odo=13011)
+    await poll(hass, entry)
+    newest = ["43", "233", "13011", "2026-09-15T12:30:00+00:00"]
+    assert states() == newest
+
+    # An older upload can't replace them, and one without a reading isn't an update.
+    report(20, fugage=99, rage=99, odo=99)
+    await poll(hass, entry)
+    assert states() == newest
+    failures = entry.runtime_data.coordinator.data[0].read_status["vehicle_status"]
+    assert failures.consecutive_failures == 0
+    for empty in ({"fugage": None}, {}):
+        report(40, **empty)
+        await poll(hass, entry)
+        assert states() == newest
+    assert failures.consecutive_failures == 2
+
+    cloud.telemetry[vin] = {**payloads.telemetry(1), "lastTimestamp": "2026-09-15T12:50:00Z"}
+    await poll(hass, entry)
+    assert states() == ["79", "249", "12346", "2026-09-15T12:50:00+00:00"]

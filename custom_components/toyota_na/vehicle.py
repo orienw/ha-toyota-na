@@ -1250,11 +1250,30 @@ class ToyotaVehicle:
             )
             self._observe_status_time(location_time)
 
+        # The same readings as v2/telemetry, which Toyota can leave empty.
+        has_telemetry = False
+        telemetry = vehicle_status.get("telemetry")
+        for key, feature, default_unit in (
+            ("odo", VehicleFeatures.Odometer, ""),
+            ("fugage", VehicleFeatures.FuelLevel, "%"),
+            ("rage", VehicleFeatures.DistanceToEmpty, ""),
+        ):
+            reading = telemetry.get(key) if isinstance(telemetry, dict) else None
+            if isinstance(reading, dict) and reading.get("value") is not None:
+                has_telemetry = True
+                self._store_numeric(
+                    feature, reading["value"], reading.get("unit") or default_unit, observed_at
+                )
+
         categories = vehicle_status.get("vehicleStatus") or []
-        if not categories and not has_location:
+        if not categories and not has_location and not has_telemetry:
             return False
         for feature, (closed, locked) in self._rest_openings(categories).items():
             self._store_opening(feature, closed, locked, observed_at, from_status=True)
+        if observed_at is not None:
+            self._store_numeric(
+                VehicleFeatures.LastTimeStamp, observed_at.timestamp(), observed_at=observed_at
+            )
         self._observe_status_time(observed_at)
         return True
 
