@@ -167,6 +167,10 @@ out of the Toyota or Lexus mobile app, start signing in with the same email
 address your social account uses, and tap **Forgot password** to set a
 password. Use that email and password here.
 
+**Cars shared between accounts:** If you add two accounts that share a car, only
+one of them gets all of its entities. If you later remove that account, reload
+the other one to restore them.
+
 ### Options
 
 Open **Configure** on the integration entry to adjust polling and telemetry
@@ -330,8 +334,8 @@ The **Notifications** event fires once for each new vehicle notification Toyota
 lists (remote command results, service warnings, software updates, etc.). Its
 `event_type` groups Toyota's categories, and the event data keeps Toyota's
 category, title, and message. Home Assistant checks on each update without
-waking the vehicle. Notifications dated before Home Assistant started do not
-fire.
+waking the vehicle. Notifications dated before Home Assistant started or the
+integration last reloaded do not fire.
 
 ### Climate and charging settings
 
