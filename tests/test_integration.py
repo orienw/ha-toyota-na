@@ -1,5 +1,6 @@
 """Run the integration in a real Home Assistant with Toyota's cloud stubbed."""
 
+import asyncio
 import logging
 from copy import deepcopy
 from datetime import timedelta
@@ -15,11 +16,14 @@ from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.service import async_get_all_descriptions
+from homeassistant.setup import SLOW_SETUP_MAX_WAIT
 from homeassistant.util import dt as dt_util
 from homeassistant.util.unit_conversion import DistanceConverter
 
+from custom_components.toyota_na import FIRST_REFRESH_TIMEOUT
 from custom_components.toyota_na.const import CONF_WINDOW_TELEMETRY, DOMAIN
 from custom_components.toyota_na.exceptions import TokenExpired
+from custom_components.toyota_na.session import HTTP_TIMEOUT
 from custom_components.toyota_na.wake_policy import CONF_WAKE_INTERVAL, LAST_VEHICLE_WAKES
 
 VIN = "TESTVIN24"
@@ -71,6 +75,36 @@ async def test_setup_reads_the_vehicle_into_entities_and_unloads(hass, loaded):
     assert session.closed
     websocket.stop.assert_awaited_once()
     assert hass.states.get(LOCK).state == "unavailable"
+
+
+async def test_startup_retries_when_toyota_stops_answering(hass):
+    entry = account_entry(options={CONF_WAKE_INTERVAL: 0})
+    entry.add_to_hass(hass)
+
+    async def never_answers(*args):
+        await asyncio.Event().wait()
+
+    with (
+        patch("custom_components.toyota_na.ToyotaOneClient", FakeClient),
+        patch("custom_components.toyota_na.ToyotaWebSocketHandler", FakeWebSocket),
+    ):
+        with (
+            patch.object(FakeClient, "get_telemetry", never_answers, create=True),
+            patch("custom_components.toyota_na.FIRST_REFRESH_TIMEOUT", 0.01),
+        ):
+            assert not await hass.config_entries.async_setup(entry.entry_id)
+        assert entry.state is ConfigEntryState.SETUP_RETRY
+        assert entry.reason == "Toyota took too long to respond."
+
+        async_fire_time_changed(hass, dt_util.utcnow() + timedelta(minutes=1))
+        await hass.async_block_till_done(wait_background_tasks=True)
+        assert entry.state is ConfigEntryState.LOADED
+        assert hass.states.get(LOCK).state == "unlocked"
+        assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+def test_startup_limit_leaves_room_for_the_token_refresh():
+    assert HTTP_TIMEOUT.total + FIRST_REFRESH_TIMEOUT < SLOW_SETUP_MAX_WAIT
 
 
 async def test_pushed_status_updates_entities(hass, loaded):

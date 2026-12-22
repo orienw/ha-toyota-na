@@ -47,6 +47,9 @@ from .websocket_handler import ToyotaWebSocketHandler
 
 _LOGGER = logging.getLogger(__name__)
 SHUTDOWN_REFRESH_TIMEOUT = 5
+# Home Assistant cancels a startup that takes 5 minutes and never retries the entry. The token
+# refresh before the first read can use one of them.
+FIRST_REFRESH_TIMEOUT = 180
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 PLATFORMS = [
     "binary_sensor",
@@ -447,7 +450,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ToyotaConfigEntry) -> bo
     entry.async_on_unload(coordinator.cancel_background_tasks)
     ws_handler: ToyotaWebSocketHandler | None = None
     try:
-        await coordinator.async_config_entry_first_refresh()
+        try:
+            async with asyncio.timeout(FIRST_REFRESH_TIMEOUT):
+                await coordinator.async_config_entry_first_refresh()
+        except TimeoutError as e:
+            raise ConfigEntryNotReady("Toyota took too long to respond.") from e
 
         @callback
         def handle_vehicle_status(vin: str, status: dict) -> None:
