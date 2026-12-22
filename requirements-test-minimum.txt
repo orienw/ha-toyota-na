@@ -1,4 +1,6 @@
 # The minimum supported Home Assistant, whose test helpers were a separate project.
+# The version Home Assistant 2026.8 uses. Newer ones break the test helpers.
+habluetooth==6.26.5
 homeassistant==2026.8.0
 hypothesis==6.173.2
 pytest-homeassistant-custom-component==0.13.354
