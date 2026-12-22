@@ -74,6 +74,14 @@ def _legacy_electric(generation):
     return transport is not None and transport.legacy_electric
 
 
+def _without_null_schedules(electric_status):
+    """Drop a null schedule list from a response that can't tell whether there are any."""
+    vehicle_info = dict(electric_status["vehicleInfo"])
+    if vehicle_info.get("timerChargeInfo") is None:
+        vehicle_info.pop("timerChargeInfo", None)
+    return {**electric_status, "vehicleInfo": vehicle_info}
+
+
 async def _vehicle_health(self, endpoint, vin, generation, region, brand):
     """Return only the payload; Toyota can answer errors with a 2xx body and no payload."""
     body = await self.api_request(
@@ -517,9 +525,12 @@ class ToyotaOneClient:
                         )
                     )
                 ):
+                    if version == versions[0]:
+                        return electric_status
+                    electric_status = _without_null_schedules(electric_status)
                     if primary is not None:
+                        vehicle_info = electric_status["vehicleInfo"]
                         primary_info = primary["vehicleInfo"]
-                        vehicle_info = dict(vehicle_info)
                         if isinstance(primary_info.get("timerChargeInfo"), list):
                             vehicle_info["timerChargeInfo"] = primary_info["timerChargeInfo"]
                             vehicle_info["_schedule_acquisition_datetime"] = primary_info.get(
@@ -529,9 +540,8 @@ class ToyotaOneClient:
                             vehicle_info["maxNoOfChargeSchedules"] = primary_info[
                                 "maxNoOfChargeSchedules"
                             ]
-                        return {**electric_status, "vehicleInfo": vehicle_info}
                     return electric_status
-                primary = electric_status
+                primary = _without_null_schedules(electric_status)
                 _LOGGER.debug("Electric status %s returned no charge readings; trying v2", version)
             except AuthError:
                 raise

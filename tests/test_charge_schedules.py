@@ -216,6 +216,78 @@ async def test_ev_fallback_failure_keeps_valid_primary_schedules(cloud, fallback
     assert cloud.client.api_get.await_count == 2
 
 
+def without_schedules(**vehicle_info):
+    """REST electric status for a vehicle with no saved schedules."""
+    return {
+        "vehicleInfo": {
+            "chargeInfo": {"chargeRemainingAmount": 80},
+            "timerChargeInfo": None,
+            **vehicle_info,
+        }
+    }
+
+
+@pytest.mark.parametrize("generation", [ApiVehicleGeneration.CY17, ApiVehicleGeneration.MM21])
+async def test_null_schedules_allow_the_first_and_confirm_deleting_the_last(
+    hass, setup_vehicles, cloud, generation
+):
+    vehicle = cloud.make_vehicle(generation)
+    vehicle._charge_settings.clear()
+    vehicle._features.clear()
+    cloud.schedules = []
+    listed = cloud.client.get_electric_status.side_effect
+
+    async def electric(*args, **kwargs):
+        return await listed() if cloud.schedules else without_schedules()
+
+    cloud.client.get_electric_status.side_effect = electric
+    vehicle._parse_electric_status(await electric())
+    assert vehicle.supports_charge_schedules
+    await setup_vehicles([vehicle])
+    sensor = entity_id(hass, "sensor", f"{vehicle.vin}.Charge Schedules")
+    assert hass.states.get(sensor).state == "0"
+
+    with patch.object(vehicle_module.asyncio, "sleep", AsyncMock()) as sleep:
+        await vehicle.update_charge_schedule(
+            enabled=True, startTime="23:00", endTime="07:00", daysOfTheWeek=["Monday"]
+        )
+        assert [item["settingId"] for item in vehicle.charge_settings["schedules"]] == [2]
+        await vehicle.update_charge_schedule(2, delete=True)
+    assert vehicle.charge_settings["schedules"] == []
+    sleep.assert_not_awaited()
+
+
+@pytest.mark.parametrize("flags", [{"multiDayCharging": 0}, {}, None])
+def test_null_schedules_without_the_feature_add_nothing(cloud, flags):
+    vehicle = make_17cy_vehicle(cloud.make_vehicle(ApiVehicleGeneration.CY17)._client)
+    vehicle._feature_flags = flags
+    vehicle._parse_electric_status(without_schedules())
+    assert "schedules" not in vehicle.charge_settings
+    assert VehicleFeatures.ChargeScheduleCount not in vehicle.features
+
+
+@pytest.mark.parametrize(
+    "replies",
+    [
+        # The older API answers for a failed one.
+        [TimeoutError(), without_schedules()],
+        # Neither response is complete.
+        [without_schedules(chargeInfo={"evDistanceUnit": "mi"}), without_schedules()],
+        [without_schedules(chargeInfo={"evDistanceUnit": "mi"}), TimeoutError()],
+        [without_schedules(chargeInfo=None), TimeoutError()],
+    ],
+)
+async def test_null_schedules_in_an_incomplete_response_clear_nothing(cloud, replies):
+    vehicle = cloud.make_vehicle(ApiVehicleGeneration.MM21)
+    cloud.client.api_get = AsyncMock(side_effect=replies)
+    cloud.client.get_electric_status = types.MethodType(
+        client_module.ToyotaOneClient.get_electric_status, cloud.client
+    )
+    with pytest.raises(RuntimeError, match="did not return current charge schedules"):
+        await vehicle._read_charge_schedules()
+    assert vehicle.charge_settings["schedules"] == [SCHEDULE]
+
+
 async def test_switch_preserves_times_days_and_other_schedules(hass, setup_vehicles, cloud):
     vehicle = cloud.make_vehicle()
     cloud.schedules.append({**deepcopy(SCHEDULE), "settingId": 2, "enabled": False})

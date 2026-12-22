@@ -209,7 +209,7 @@ def electric_status(step: int) -> dict:
                 "chargeType": 1,
                 "connectorStatus": 5,
             },
-            "timerChargeInfo": {"multipleTimerSettings": []},
+            "timerChargeInfo": [],
         }
     }
 

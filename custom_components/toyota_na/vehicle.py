@@ -1183,7 +1183,7 @@ class ToyotaVehicle:
         vehicle_info = electric_status.get("vehicleInfo") or {}
         observed_at = parse_api_timestamp(vehicle_info.get("acquisitionDatetime"))
         self._store_charge_schedules(
-            vehicle_info.get("timerChargeInfo"),
+            self._rest_charge_schedules(vehicle_info),
             parse_api_timestamp(
                 vehicle_info.get(
                     "_schedule_acquisition_datetime", vehicle_info.get("acquisitionDatetime")
@@ -1887,6 +1887,17 @@ class ToyotaVehicle:
             and isinstance(self.charge_settings.get("schedules"), list)
         )
 
+    def _rest_charge_schedules(self, vehicle_info: dict):
+        """Schedules in REST electric status, where null means none, like in Toyota's app."""
+        if (
+            "timerChargeInfo" in vehicle_info
+            and vehicle_info["timerChargeInfo"] is None
+            and vehicle_info.get("chargeInfo")
+            and (self._feature_flags or {}).get("multiDayCharging") == 1
+        ):
+            return []
+        return vehicle_info.get("timerChargeInfo")
+
     def _store_charge_schedules(self, schedules, observed_at) -> None:
         # A partial GraphQL result lists null schedules; it must not replace
         # the ones last read or pass as an empty list.
@@ -1911,7 +1922,7 @@ class ToyotaVehicle:
                 self.vin, region=self.region, generation=self.api_generation
             )
             self._parse_electric_status(status)
-            schedules = ((status or {}).get("vehicleInfo") or {}).get("timerChargeInfo")
+            schedules = self._rest_charge_schedules((status or {}).get("vehicleInfo") or {})
         if not isinstance(schedules, list) or any(not isinstance(item, dict) for item in schedules):
             raise RuntimeError("Toyota did not return current charge schedules.")
         # A response older than the last observation is not stored, so use
