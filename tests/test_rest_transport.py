@@ -509,6 +509,44 @@ class RestTransportTests(unittest.IsolatedAsyncioTestCase):
             )
         self.assertEqual(self.session.request.call_count, 6)
 
+    async def test_failed_status_reads_keep_waiting_for_a_charging_command(self):
+        accepted = {"payload": {"appRequestNo": "charge-123", "returnCode": "ONE-RES-10000"}}
+        completed = {"remoteControlResult": {"status": 0, "result": 0}}
+        self.response.json.side_effect = [
+            accepted,
+            TimeoutError(),
+            aiohttp.ServerDisconnectedError(),
+            json.JSONDecodeError("Expecting value", "", 0),
+            {"payload": completed},
+        ]
+        with patch.object(client_module.asyncio, "sleep", AsyncMock()) as sleep:
+            result = await client_module.ToyotaOneClient.electric_command(
+                Client(), "TESTVIN", "21MM", "immediate-charge"
+            )
+        self.assertEqual(result, completed)
+        self.assertEqual(sleep.await_count, 3)
+        submit, *reads = self.session.request.call_args_list
+        self.assertEqual(submit.args[0], "POST")
+        self.assertEqual([read.args[0] for read in reads], ["GET"] * 4)
+        # One hung read can't use up the whole wait.
+        self.assertEqual({read.kwargs["timeout"].total for read in reads}, {30})
+
+    async def test_refused_status_read_ends_the_wait_for_a_charging_command(self):
+        for status in (401, 403):
+            with self.subTest(status=status):
+                self.session.request.reset_mock()
+                error = aiohttp.ClientResponseError(MagicMock(), (), status=status)
+                self.response.json.side_effect = [
+                    {"payload": {"appRequestNo": "charge-123", "returnCode": "ONE-RES-10000"}},
+                    error,
+                ]
+                with self.assertRaises(aiohttp.ClientResponseError) as raised:
+                    await client_module.ToyotaOneClient.electric_command(
+                        Client(), "TESTVIN", "21MM", "immediate-charge"
+                    )
+                self.assertIs(raised.exception, error)
+                self.assertEqual(self.session.request.call_count, 2)
+
     async def test_charging_acceptance_without_completion_times_out(self):
         self.response.json.return_value = {
             "payload": {"appRequestNo": "123", "returnCode": "ONE-RES-10000"}

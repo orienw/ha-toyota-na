@@ -38,6 +38,7 @@ RESOLVER_API_KEY = "pypIHG015k4ABHWbcI4G0a94F7cC0JDo1OynpAsG"
 APP_VERSION = "3.5.0"
 USER_AGENT = "okhttp/5.3.2"
 ELECTRIC_COMMAND_TIMEOUT = 90
+ELECTRIC_STATUS_TIMEOUT = 30
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -364,12 +365,22 @@ class ToyotaOneClient:
         loop = asyncio.get_running_loop()
         deadline = loop.time() + ELECTRIC_COMMAND_TIMEOUT
         while loop.time() < deadline:
-            status = await self.api_request(
-                "GET",
-                f"{version}/electric/status?{query}",
-                _vehicle_headers(vin, region, **{"X-GENERATION": generation, "X-BRAND": brand}),
-                timeout=aiohttp.ClientTimeout(total=max(0.1, deadline - loop.time())),
-            )
+            try:
+                status = await self.api_request(
+                    "GET",
+                    f"{version}/electric/status?{query}",
+                    _vehicle_headers(vin, region, **{"X-GENERATION": generation, "X-BRAND": brand}),
+                    timeout=aiohttp.ClientTimeout(
+                        total=min(ELECTRIC_STATUS_TIMEOUT, max(0.1, deadline - loop.time()))
+                    ),
+                )
+            except (aiohttp.ClientError, TimeoutError, json.JSONDecodeError) as err:
+                if isinstance(err, aiohttp.ClientResponseError) and err.status in (401, 403):
+                    raise
+                # A failed read can hide a completed command, so keep reading rather than
+                # report a failure that invites a repeat.
+                _LOGGER.debug("Charging command status failed: %s", err)
+                status = None
             completion = (status or {}).get("remoteControlResult") or {}
             if completion.get("status") == 0 and completion.get("result") == 0:
                 return status
