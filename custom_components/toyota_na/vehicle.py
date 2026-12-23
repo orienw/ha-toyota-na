@@ -1450,11 +1450,22 @@ class ToyotaVehicle:
                 if self._accept_observation(("engine_details", "value"), engine_observed_at):
                     self._engine_details.update(engine)
                     self._observe_status_time(engine_observed_at)
+                running = normalize_engine_state(
+                    first_status_code(engine.get("running"), engine.get("status"))
+                )
+                stop_time = parse_api_timestamp(engine.get("stopTime"))
+                # IgOnOff is the driver's ignition. For 24MM and newer, Toyota's app
+                # also shows a remote start only when it has a stop time.
+                if running and (
+                    str(engine.get("lastUpdateBy", "")).lower() == "igonoff"
+                    or (self.uses_appsync and "stopTime" in engine and stop_time is None)
+                ):
+                    running = False
                 self._store_remote_start(
-                    first_status_code(engine.get("running"), engine.get("status")),
+                    running,
                     engine_observed_at,
                     start_time=parse_api_timestamp(engine.get("startTime")),
-                    stop_time=parse_api_timestamp(engine.get("stopTime")),
+                    stop_time=stop_time,
                 )
 
         telemetry = status.get("telemetry")

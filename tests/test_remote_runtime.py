@@ -7,7 +7,7 @@ from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock, patch
 
 import test_appsync_transport as transport
-from common import make_24mm_vehicle
+from common import make_24mm_vehicle, make_vehicle
 
 from custom_components.toyota_na import appsync as appsync_module
 from custom_components.toyota_na.vehicle import RemoteRequestCommand, VehicleFeatures
@@ -41,6 +41,41 @@ class RemoteRuntimeTests(unittest.IsolatedAsyncioTestCase):
 
                 vehicle.apply_graphql_status({"vehicleState": {"engine": {"running": True}}})
                 self.assertFalse(vehicle.supports_command(RemoteRequestCommand.ExtendRuntime))
+
+    def test_only_a_remote_start_turns_the_sensor_on(self):
+        untimed = {"lastUpdateBy": "Vehicle", "stopTime": None}
+        for make, changes, expected in (
+            (make_24mm_vehicle, {}, True),
+            (make_24mm_vehicle, {"lastUpdateBy": "IgOnOff"}, False),
+            (make_24mm_vehicle, untimed, False),
+            # Toyota's app applies the stop time rule only to 24MM and newer.
+            (make_vehicle, {"lastUpdateBy": "IgOnOff"}, False),
+            (make_vehicle, untimed, True),
+        ):
+            with self.subTest(make=make.__name__, changes=changes):
+                vehicle = make()
+                vehicle.apply_pushed_status(remote_status(**changes))
+                self.assertIs(vehicle.features[VehicleFeatures.RemoteStartStatus].on, expected)
+
+    def test_missing_stop_time_or_engine_state_is_not_read_as_stopped(self):
+        # The basic status query does not ask for the stop time.
+        vehicle = make_24mm_vehicle()
+        vehicle.apply_graphql_status({"vehicleState": {"engine": {"running": True}}})
+        self.assertTrue(vehicle.features[VehicleFeatures.RemoteStartStatus].on)
+
+        vehicle = make_24mm_vehicle()
+        for status in (None, "unknown"):
+            with self.subTest(status=status):
+                vehicle.apply_graphql_status(
+                    remote_status(running=None, status=status, lastUpdateBy="IgOnOff")
+                )
+                self.assertNotIn(VehicleFeatures.RemoteStartStatus, vehicle.features)
+
+    def test_driver_taking_over_ends_the_remote_start(self):
+        vehicle = make_24mm_vehicle()
+        vehicle.apply_graphql_status(remote_status())
+        vehicle.apply_pushed_status(remote_status(lastUpdateBy="IgOnOff"))
+        self.assertFalse(vehicle.features[VehicleFeatures.RemoteStartStatus].on)
 
     async def test_extend_refreshes_session_before_sending(self):
         client = types.SimpleNamespace(
