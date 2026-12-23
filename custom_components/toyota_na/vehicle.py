@@ -363,6 +363,7 @@ class ToyotaVehicle:
         legacy_capabilities: list | None = None,
         remote_display: int | None = None,
         window_telemetry: bool = False,
+        plug_in_hybrid: bool = False,
     ):
         self._features: dict[VehicleFeatures, VehicleValue] = {}
         self._client = client
@@ -381,6 +382,7 @@ class ToyotaVehicle:
         self._legacy_capabilities = legacy_capabilities or []
         self._remote_display = remote_display
         self._window_telemetry = window_telemetry
+        self._plug_in_hybrid = plug_in_hybrid
         self._climate_settings: dict = {}
         self._climate_lock = asyncio.Lock()
         self._climate_schedules: dict = {}
@@ -481,6 +483,10 @@ class ToyotaVehicle:
     @property
     def electric(self) -> bool:
         return self._has_electric
+
+    @property
+    def plug_in_hybrid(self) -> bool:
+        return self._plug_in_hybrid
 
     @property
     def brand(self) -> str:
@@ -1503,11 +1509,16 @@ class ToyotaVehicle:
         battery = electric.get("battery") or {}
         battery_observed_at = parse_api_timestamp(battery.get("lastUpdateDateTime")) or observed_at
         charge_level = None
-        for key in (
+        level_keys: tuple[str, ...] = (
             "stateOfChargeDisplay",
             "plugInEnergy",
             "chargeRemainingAmount",
-        ):
+        )
+        if self.plug_in_hybrid:
+            # Toyota's app shows this as a plug-in hybrid's battery level. The others can
+            # be far lower. Before 24MM the app shows only the level from REST.
+            level_keys = ("plugInEnergy",) if self.uses_appsync else ()
+        for key in level_keys:
             measurement = battery.get(key)
             if measurement and measurement.get("value") is not None:
                 charge_level = measurement

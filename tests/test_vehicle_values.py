@@ -97,7 +97,7 @@ def test_null_unit_uses_the_default_unit():
     vehicle.apply_graphql_status(
         {
             "electric": {
-                "battery": {"chargeRemainingAmount": {"value": 60, "unit": None}},
+                "battery": {"plugInEnergy": {"value": 60, "unit": None}},
                 "charging": {"chargeSettings": {"targetLimit": {"value": 80, "unit": None}}},
             }
         }

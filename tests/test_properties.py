@@ -369,12 +369,12 @@ def test_appsync_fallback_only_recovers_missing_sections(
 ):
     original = {
         "lastUpdateDateTime": timestamp(primary),
-        "electric": {"battery": {"stateOfChargeDisplay": {"value": 73}}, "charging": None},
+        "electric": {"battery": {"plugInEnergy": {"value": 73}}, "charging": None},
     }
     retry = {
         "lastUpdateDateTime": timestamp(fallback),
         "electric": {
-            "battery": {"stateOfChargeDisplay": {"value": 20}},
+            "battery": {"plugInEnergy": {"value": 20}},
             "charging": {"remainingChargeTime": {"value": 45}},
         },
     }

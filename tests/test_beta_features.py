@@ -140,7 +140,7 @@ async def test_unsubscribed_appsync_ev_can_read_but_cannot_command_or_wake(
         graphql_get_vehicle_status=AsyncMock(
             return_value={
                 "electric": {
-                    "battery": {"chargeRemainingAmount": {"value": 63, "unit": "%"}},
+                    "battery": {"plugInEnergy": {"value": 63, "unit": "%"}},
                 }
             }
         ),
@@ -159,7 +159,7 @@ async def test_unsubscribed_appsync_ev_can_read_but_cannot_command_or_wake(
 
     vehicle._feature_flags["evBattery"] = 2
     client.graphql_get_vehicle_status.reset_mock()
-    client.graphql_get_vehicle_status.return_value["electric"]["battery"]["chargeRemainingAmount"][
+    client.graphql_get_vehicle_status.return_value["electric"]["battery"]["plugInEnergy"][
         "value"
     ] = 64
     await vehicle.update()

@@ -11,6 +11,7 @@ from .vehicle import ToyotaVehicle
 from .vehicle_helpers import (
     has_remote_subscription,
     is_electric_vehicle,
+    is_plug_in_hybrid,
     normalize_remote_display,
     vehicle_vin,
 )
@@ -73,6 +74,7 @@ async def get_vehicles(
         )
         subscribed = has_remote_subscription(api_vehicle)
         electric = is_electric_vehicle(api_vehicle)
+        plug_in_hybrid = is_plug_in_hybrid(api_vehicle)
         model_name = api_vehicle.get("modelName")
         model_year = api_vehicle.get("modelYear")
         remote_display = normalize_remote_display(api_vehicle.get("remoteDisplay"))
@@ -83,6 +85,7 @@ async def get_vehicles(
             and existing.generation == generation
             and existing.region == region
             and existing.electric == electric
+            and existing.plug_in_hybrid == plug_in_hybrid
         ):
             existing.update_metadata(
                 has_remote_subscription=subscribed,
@@ -116,6 +119,7 @@ async def get_vehicles(
                 legacy_capabilities=api_vehicle.get("capabilities"),
                 remote_display=remote_display,
                 window_telemetry=window_telemetry,
+                plug_in_hybrid=plug_in_hybrid,
             )
 
         await vehicle.update(ws_handler=ws_handler)

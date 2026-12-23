@@ -1286,7 +1286,7 @@ class VehicleStateTests(unittest.TestCase):
             ),
         )
         self.assertEqual(
-            100,
+            95,
             vehicle.features[VehicleFeatures.ChargeLevel].value,
         )
         self.assertEqual(
@@ -1906,7 +1906,7 @@ class ClientMetadataTests(unittest.IsolatedAsyncioTestCase):
             VehicleFeatures.ConnectorStatus,
         ):
             self.assertIn(feature, recovered.features)
-        self.assertEqual(recovered.features[VehicleFeatures.ChargeLevel].value, 100)
+        self.assertEqual(recovered.features[VehicleFeatures.ChargeLevel].value, 95)
 
     async def test_pushes_survive_an_inflight_status_poll(self):
         rest_status = {

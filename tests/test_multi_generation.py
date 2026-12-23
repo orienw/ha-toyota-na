@@ -3,6 +3,8 @@
 import types
 from unittest.mock import AsyncMock, patch
 
+import pytest
+
 from custom_components.toyota_na.diagnostics import async_get_config_entry_diagnostics
 from custom_components.toyota_na.vehicle import (
     GENERATION_TRANSPORTS,
@@ -205,3 +207,76 @@ async def test_diagnostics_covers_all_seven_generations(hass, setup_vehicles):
     assert sum(engine is not None for engine in report["engine_status"]["data"]) == 5
     for vehicle in GENERATION_VEHICLES:
         assert vehicle["vin"] not in str(report)
+
+
+@pytest.mark.parametrize(
+    ("generation", "markers", "level", "level_without_plug_in_energy"),
+    [
+        ("24MM", {"evVehicle": False, "fuelType": "I"}, 58, 58),
+        ("24MM", {"evVehicle": True, "fuelType": "I"}, 58, 58),
+        ("24MM", {"evVehicle": True, "fuelType": "E"}, 10, 11),
+        ("26BEV", {"evVehicle": True}, 10, 11),
+    ],
+)
+async def test_battery_level_uses_the_field_toyotas_app_shows(
+    generation, markers, level, level_without_plug_in_energy
+):
+    client = _make_multi_gen_client()
+    client.get_user_vehicle_list.return_value = [
+        {"vin": "TESTVIN", "generation": generation, **markers}
+    ]
+    (vehicle,) = await get_vehicles(client)
+
+    # Reported by a 2026 RAV4 plug-in hybrid while Toyota's app showed 58%.
+    battery = {
+        "stateOfChargeDisplay": {"value": 10, "unit": "%"},
+        "chargeRemainingAmount": {"value": 10, "unit": "%"},
+        "plugInEnergy": {"value": 58, "unit": "%"},
+    }
+    vehicle.apply_graphql_status({"electric": {"battery": battery}})
+    assert vehicle.features[VehicleFeatures.ChargeLevel].value == level
+
+    vehicle.apply_graphql_status(
+        {
+            "electric": {
+                "battery": {
+                    **battery,
+                    "stateOfChargeDisplay": {"value": 11, "unit": "%"},
+                    "plugInEnergy": None,
+                }
+            }
+        }
+    )
+    assert vehicle.features[VehicleFeatures.ChargeLevel].value == level_without_plug_in_energy
+
+    # An empty battery is a reading, not a missing one.
+    if vehicle.plug_in_hybrid:
+        vehicle.apply_graphql_status(
+            {"electric": {"battery": {**battery, "plugInEnergy": {"value": 0, "unit": "%"}}}}
+        )
+        assert vehicle.features[VehicleFeatures.ChargeLevel].value == 0
+
+
+async def test_21mm_plug_in_hybrid_battery_level_comes_only_from_rest():
+    client = _make_multi_gen_client()
+    client.get_user_vehicle_list.return_value = [
+        {"vin": "TESTVIN", "generation": "21MM", "evVehicle": True, "fuelType": "I"}
+    ]
+    (vehicle,) = await get_vehicles(client)
+    vehicle._parse_electric_status({"vehicleInfo": {"chargeInfo": {"chargeRemainingAmount": 60}}})
+
+    vehicle.apply_graphql_status(
+        {
+            "electric": {
+                "battery": {
+                    "stateOfChargeDisplay": {"value": 10, "unit": "%"},
+                    "chargeRemainingAmount": {"value": 10, "unit": "%"},
+                    "plugInEnergy": {"value": 58, "unit": "%"},
+                    "travelableDistance": {"value": 35.73, "unit": "mi"},
+                }
+            }
+        }
+    )
+
+    assert vehicle.features[VehicleFeatures.ChargeLevel].value == 60
+    assert vehicle.features[VehicleFeatures.ChargeDistance].value == 35.73

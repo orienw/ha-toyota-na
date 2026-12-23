@@ -23,6 +23,7 @@ from custom_components.toyota_na.vehicle import (
 from custom_components.toyota_na.vehicle_helpers import (
     has_remote_subscription,
     is_electric_vehicle,
+    is_plug_in_hybrid,
 )
 
 EMAIL = "owner@example.com"
@@ -191,6 +192,7 @@ def make_24mm_vehicle(client=None):
         backdoor_type=TWENTY_FOUR_MM_PHEV["backdoorType"],
         remote_capabilities=TWENTY_FOUR_MM_PHEV["remoteServiceCapabilities"],
         extended_capabilities=TWENTY_FOUR_MM_PHEV["extendedCapabilities"],
+        plug_in_hybrid=is_plug_in_hybrid(TWENTY_FOUR_MM_PHEV),
     )
 
 

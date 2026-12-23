@@ -395,7 +395,7 @@ class AdditionalTelemetryTests(unittest.IsolatedAsyncioTestCase):
             "vehicleState": {"doors": {"driverSide": {"position": {"status": "close"}}}},
             "location": {"latitude": 1, "longitude": 2},
             "telemetry": {"odo": {"value": 123}},
-            "electric": {"battery": {"stateOfChargeDisplay": {"value": 80}}},
+            "electric": {"battery": {"plugInEnergy": {"value": 80}}},
             "tripdetails": {"tripCount": {"value": 3}},
         }
         readings = {
@@ -489,9 +489,7 @@ class AdditionalTelemetryTests(unittest.IsolatedAsyncioTestCase):
             vehicle.apply_graphql_status(
                 {
                     "lastUpdateDateTime": f"2026-09-14T{timestamp}Z",
-                    "electric": {
-                        "battery": {"stateOfChargeDisplay": {"value": value, "unit": "%"}}
-                    },
+                    "electric": {"battery": {"plugInEnergy": {"value": value, "unit": "%"}}},
                 }
             )
         self.assertEqual(81, vehicle.features[VehicleFeatures.ChargeLevel].value)

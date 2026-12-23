@@ -26,7 +26,7 @@ RECOVERY_STATUS = {
     "electric": None,
 }
 ELECTRIC = {
-    "battery": {"stateOfChargeDisplay": {"value": 0, "unit": "%"}},
+    "battery": {"plugInEnergy": {"value": 0, "unit": "%"}},
     "charging": {"chargingState": "charging"},
 }
 FIELD_ERROR = {
@@ -283,7 +283,7 @@ class StatusRecoveryTests(unittest.IsolatedAsyncioTestCase):
                     {
                         "lastUpdateDateTime": "2026-09-27T11:30:00Z",
                         "electric": {
-                            "battery": {"stateOfChargeDisplay": {"value": 50}},
+                            "battery": {"plugInEnergy": {"value": 50}},
                             "charging": {"chargingState": "45"},
                         },
                     }
@@ -324,7 +324,7 @@ class StatusRecoveryTests(unittest.IsolatedAsyncioTestCase):
                             {
                                 "lastUpdateDateTime": "2026-09-27T11:30:00Z",
                                 "electric": {
-                                    "battery": {"stateOfChargeDisplay": {"value": 50}},
+                                    "battery": {"plugInEnergy": {"value": 50}},
                                     "charging": {"chargingState": "45"},
                                 },
                             }
@@ -334,7 +334,7 @@ class StatusRecoveryTests(unittest.IsolatedAsyncioTestCase):
                         "lastUpdateDateTime": "2026-09-27T12:00:00Z",
                         "electric": {
                             "battery": {
-                                "stateOfChargeDisplay": {"value": 85},
+                                "plugInEnergy": {"value": 85},
                                 "travelableDistance": {"value": 200},
                             },
                             "gasoline": {"travelableDistance": {"value": 300}},
@@ -362,7 +362,7 @@ class StatusRecoveryTests(unittest.IsolatedAsyncioTestCase):
                         {
                             "lastUpdateDateTime": "2026-09-27T11:45:00Z",
                             "electric": {
-                                "battery": {"stateOfChargeDisplay": {"value": 10}},
+                                "battery": {"plugInEnergy": {"value": 10}},
                             },
                         }
                     )
@@ -380,13 +380,11 @@ class StatusRecoveryTests(unittest.IsolatedAsyncioTestCase):
                     )
 
     async def test_failed_charging_recovery_keeps_valid_battery_data(self):
-        primary = {
-            "electric": {"battery": {"stateOfChargeDisplay": {"value": 85}}, "charging": None}
-        }
+        primary = {"electric": {"battery": {"plugInEnergy": {"value": 85}}, "charging": None}}
         for fallback in (
             {"electric": None},
             {"electric": {"charging": None}},
-            {"electric": {"battery": {"stateOfChargeDisplay": {"value": 10}}}},
+            {"electric": {"battery": {"plugInEnergy": {"value": 10}}}},
         ):
             with self.subTest(fallback=fallback):
                 vehicle = make_24mm_vehicle(self.client)

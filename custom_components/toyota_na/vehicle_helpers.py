@@ -81,6 +81,12 @@ def is_electric_vehicle(vehicle: Mapping[str, Any]) -> bool:
     )
 
 
+def is_plug_in_hybrid(vehicle: Mapping[str, Any]) -> bool:
+    """Match the fuel type Toyota's app uses for plug-in hybrids."""
+    fuel_type = vehicle.get("fuelType")
+    return isinstance(fuel_type, str) and fuel_type.upper() == "I"
+
+
 def first_capability(
     remote: Mapping[str, Any],
     extended: Mapping[str, Any],
