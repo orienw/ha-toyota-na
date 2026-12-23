@@ -19,7 +19,6 @@ _LOCK_STATES = {
     "unlock": False,
     "unlocked": False,
 }
-_BACKDOOR_TYPES = ("hatch", "trunk", "tailgate")
 
 
 def vehicle_vin(record: Any) -> str | None:
@@ -236,16 +235,19 @@ def opening_state_from_graphql(
     return normalize_position(position.get("status")), normalize_lock(lock.get("status"))
 
 
-def backdoor_candidates(backdoor_type: str | None) -> tuple[str, ...]:
-    """Prefer the reported cargo-opening type while retaining compatible fallbacks."""
-    if isinstance(backdoor_type, str):
-        backdoor_type = backdoor_type.lower()
-    if backdoor_type not in _BACKDOOR_TYPES:
-        return _BACKDOOR_TYPES
-    return (
-        backdoor_type,
-        *(candidate for candidate in _BACKDOOR_TYPES if candidate != backdoor_type),
+def backdoor_state_from_graphql(
+    vehicle_state: Mapping[str, Any], backdoor_type: str | None
+) -> tuple[bool | None, bool | None]:
+    """Read the cargo opening like Toyota's app, which counts a trunk and hatch as one."""
+    hatch, trunk, tailgate = (
+        opening_state_from_graphql(vehicle_state.get(key) or {})
+        for key in ("hatch", "trunk", "tailgate")
     )
+    cargo = merge_opening_states(hatch, trunk)
+    unknown = (None, None)
+    if isinstance(backdoor_type, str) and backdoor_type.lower() == "tailgate":
+        return cargo if tailgate == unknown else tailgate
+    return tailgate if cargo == unknown else cargo
 
 
 def parse_api_timestamp(value: Any) -> datetime | None:

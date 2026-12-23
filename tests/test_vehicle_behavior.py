@@ -1368,6 +1368,34 @@ class VehicleStateTests(unittest.TestCase):
 
         self.assertFalse(vehicle.features[VehicleFeatures.Trunk].closed)
 
+    def test_live_trunk_and_hatch_combine_like_toyota_app(self):
+        def opening(position, lock=None):
+            return {"position": {"status": position}, "lock": {"status": lock}}
+
+        closed = opening("Close", "Lock")
+        open_unlocked = opening("Open", "Unlock")
+        for backdoor_type, vehicle_state, expected in (
+            ("hatch", {"hatch": closed, "trunk": open_unlocked}, (False, False)),
+            ("hatch", {"hatch": open_unlocked, "trunk": closed}, (False, False)),
+            ("hatch", {"hatch": closed, "trunk": opening("Close", "Unlock")}, (True, False)),
+            ("hatch", {"hatch": closed, "trunk": None}, (True, True)),
+            ("trunk", {"hatch": open_unlocked, "trunk": closed}, (False, False)),
+            (None, {"hatch": closed, "trunk": open_unlocked}, (False, False)),
+            # An open trunk counts even when it doesn't report its lock.
+            ("hatch", {"hatch": closed, "trunk": opening("Open")}, (False, True)),
+            # A tailgate is separate from the trunk and hatch.
+            ("tailgate", {"tailgate": closed, "trunk": open_unlocked}, (True, True)),
+            ("hatch", {"hatch": closed, "tailgate": open_unlocked}, (True, True)),
+            ("tailgate", {"tailgate": None, "trunk": open_unlocked}, (False, False)),
+            ("hatch", {"hatch": None, "tailgate": open_unlocked}, (False, False)),
+        ):
+            with self.subTest(backdoor_type=backdoor_type, vehicle_state=vehicle_state):
+                vehicle = make_24mm_vehicle()
+                vehicle._backdoor_type = backdoor_type
+                vehicle.apply_graphql_status({"vehicleState": vehicle_state})
+                backdoor = vehicle.features[VehicleFeatures.Trunk]
+                self.assertEqual((backdoor.closed, backdoor.locked), expected)
+
     def test_rest_opening_reporting_only_its_lock_reads_as_closed(self):
         for make in (make_17cy_vehicle, make_vehicle):
             for values, expected in (

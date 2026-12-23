@@ -23,7 +23,7 @@ from .exceptions import AuthError
 from .generations import GENERATION_TRANSPORTS, ApiVehicleGeneration, GenerationTransport
 from .vehicle_helpers import (
     app_int,
-    backdoor_candidates,
+    backdoor_state_from_graphql,
     can_extend_remote_runtime,
     first_capability,
     first_status_code,
@@ -1421,14 +1421,10 @@ class ToyotaVehicle:
                     if self._store_numeric(feature, value, unit, tire_observed_at):
                         break
 
-            for opening_key in backdoor_candidates(self._backdoor_type):
-                opening = vehicle_state.get(opening_key)
-                if opening:
-                    closed, locked = opening_state_from_graphql(opening)
-                    if self._store_opening(
-                        VehicleFeatures.Trunk, closed, locked, observed_at, from_status=True
-                    ):
-                        break
+            closed, locked = backdoor_state_from_graphql(vehicle_state, self._backdoor_type)
+            self._store_opening(
+                VehicleFeatures.Trunk, closed, locked, observed_at, from_status=True
+            )
 
             for key, feature in (
                 ("glassHatch", VehicleFeatures.GlassHatch),
