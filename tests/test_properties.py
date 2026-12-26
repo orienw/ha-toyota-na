@@ -116,6 +116,9 @@ PARTIAL = {
 @example([(0, "charging", False), (2, "32", True), (1, "charge_now", False)]).via(
     "a plug update without controls supersedes older commands"
 )
+@example([(0, "charging", False), (1, "active", False)]).via(
+    "a charging update without controls supersedes older commands"
+)
 def test_charging_commands_follow_the_latest_session(updates):
     vehicle = make_24mm_vehicle()
     commands = {command for command, _ in CHARGING.values() if command is not None}

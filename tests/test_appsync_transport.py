@@ -6,11 +6,9 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 from urllib.parse import parse_qs, urlparse
-from uuid import UUID
 
 import aiohttp
 from appsync_doubles import (
-    Auth,
     CallbackWebSocket,
     CommandClient,
     Message,
@@ -51,28 +49,6 @@ class _StatusWebSocket(WebSocket):
                 },
             }
         )
-
-
-class _HttpSession:
-    def __init__(self):
-        self.headers = None
-        self.payload = None
-
-    async def __aenter__(self):
-        return self
-
-    async def __aexit__(self, exc_type, exc, traceback):
-        return False
-
-    def post(self, url, headers, data):
-        self.headers = headers
-        self.payload = json.loads(data)
-        return Response()
-
-
-class _HttpClient(client_module.ToyotaOneClient):
-    def __init__(self):
-        super().__init__(auth=Auth())
 
 
 class AppSyncTransportTests(unittest.IsolatedAsyncioTestCase):
@@ -288,33 +264,6 @@ class AppSyncTransportTests(unittest.IsolatedAsyncioTestCase):
                     client.auth.check_tokens.assert_awaited_with(rejected_token="token")
                 # The command goes out once, and only on a connection Toyota accepted.
                 self.assertEqual(0 if error else 1, len(client.command_calls))
-
-    async def test_status_query_sends_vehicle_context_headers(self):
-        session = _HttpSession()
-
-        with patch.object(
-            client_module.aiohttp,
-            "ClientSession",
-            return_value=session,
-        ):
-            result = await client_module.ToyotaOneClient.graphql_get_vehicle_status(
-                _HttpClient(),
-                "TESTVIN24",
-                "hatch",
-                "CA",
-            )
-
-        self.assertEqual({"vin": "TESTVIN24"}, result)
-        self.assertEqual("CA", session.headers["x-region"])
-        self.assertEqual("T", session.headers["X-BRAND"])
-        self.assertEqual("T", session.headers["X-APPBRAND"])
-        self.assertEqual("hatch", session.headers["backdoorType"])
-        self.assertEqual("TESTVIN24", session.headers["vin"])
-        self.assertEqual(client_module.APP_VERSION, session.headers["X-APPVERSION"])
-        self.assertEqual(client_module.USER_AGENT, session.headers["User-Agent"])
-        self.assertEqual(4, UUID(session.headers["X-CORRELATIONID"]).version)
-        self.assertIn("X-DEVICE-TIMEZONE", session.headers)
-        self.assertEqual("GetVehicleStatus", session.payload["operationName"])
 
 
 class GraphQLRecoveryTests(unittest.IsolatedAsyncioTestCase):

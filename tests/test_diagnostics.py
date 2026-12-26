@@ -141,27 +141,13 @@ async def test_personal_and_device_details_are_redacted(diagnostics):
         assert vehicle[key] == value
 
 
-async def test_climate_schedules_come_from_the_last_poll(diagnostics):
-    schedules = {
-        "returnCode": "ONE-RES-10000",
-        "airConditioningReservation": [{"reservationNo": 1, "date": "09-22-2026", "time": "06:30"}],
-    }
-    scheduled = FakeVehicle(set(), vin="SCHEDULED")
-    scheduled.climate_schedules = schedules
-    _, result = await diagnostics(
-        [{"vin": vin, "generation": "24MM"} for vin in ("SCHEDULED", "OTHER")],
-        [scheduled, FakeVehicle(set(), vin="OTHER")],
-        graphql_get_vehicle_status={},
-        get_telemetry={},
-    )
-    assert result["climate_schedules"]["data"] == [schedules, None]
-
-
-async def test_climate_settings_and_tire_pressure_come_from_the_last_poll(diagnostics):
+async def test_climate_and_tire_pressure_come_from_the_last_poll(diagnostics):
     settings = {"temperature": 22.0, "acOperations": []}
+    schedules = {"airConditioningReservation": [{"reservationNo": 1, "time": "06:30"}]}
     tires = {"vin": "READ", "flTirePressure": {"value": 36, "unit": "psi"}}
     read = FakeVehicle(set(), vin="READ")
     read.climate_settings = settings
+    read.climate_schedules = schedules
     read.tire_pressure = tires
     account, result = await diagnostics(
         [{"vin": vin, "generation": "21MM"} for vin in ("READ", "OTHER")],
@@ -169,9 +155,11 @@ async def test_climate_settings_and_tire_pressure_come_from_the_last_poll(diagno
         get_telemetry={},
     )
     assert result["climate_settings"]["data"] == [settings, None]
+    assert result["climate_schedules"]["data"] == [schedules, None]
     assert result["tire_pressure"]["data"] == [{**tires, "vin": REDACTED}, None]
-    # Downloading the report asks Toyota for neither again.
+    # Downloading the report asks Toyota for none of them again.
     assert "get_climate_settings" not in account.client.calls
+    assert "get_climate_schedules" not in account.client.calls
     assert "get_tire_pressure" not in account.client.calls
 
 

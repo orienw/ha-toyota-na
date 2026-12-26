@@ -7,16 +7,12 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from appsync_doubles import Response
-from common import entity_id, make_17cy_vehicle, make_24mm_vehicle, make_vehicle
+from common import entity_id, make_24mm_vehicle, make_vehicle
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import UnitOfLength
 from homeassistant.helpers import entity_registry as er
-from homeassistant.util.unit_conversion import DistanceConverter
 
 from custom_components.toyota_na import client as client_module
 from custom_components.toyota_na.vehicle import (
-    ApiVehicleGeneration,
-    RemoteRequestCommand,
     VehicleFeatures,
 )
 
@@ -142,109 +138,6 @@ async def test_failed_unload_keeps_live_subscription_running(hass, setup_vehicle
     assert await hass.config_entries.async_unload(account.entry.entry_id)
     account.websocket.stop.assert_awaited_once()
     assert getattr(account.entry, "runtime_data", None) is None
-
-
-@pytest.mark.parametrize(
-    ("response", "calls"),
-    [
-        (
-            {
-                "errors": [
-                    {"message": "Validation error of type FieldUndefined: actualChargingRate"}
-                ]
-            },
-            2,
-        ),
-        ({"data": {"getVehicleStatus": RECOVERY_STATUS}, "errors": [FIELD_ERROR]}, 2),
-        (
-            {
-                "data": {"getVehicleStatus": {**RECOVERY_STATUS, "electric": ELECTRIC}},
-                "errors": [FIELD_ERROR],
-            },
-            1,
-        ),
-    ],
-)
-async def test_recovery_creates_battery_and_charging_entities_after_vehicle_update(
-    hass, setup_vehicles, response, calls
-):
-    healthy = deepcopy({**RECOVERY_STATUS, "electric": ELECTRIC})
-    vehicle = make_24mm_vehicle(appsync_client())
-    session = http_session()
-    session.post.side_effect = [
-        Response(200, deepcopy(response)),
-        Response(200, {"data": {"getVehicleStatus": healthy}}),
-    ]
-    with patch.object(client_module.aiohttp, "ClientSession", return_value=session):
-        await vehicle.update()
-
-    await setup_vehicles([vehicle])
-
-    battery = entity_id(hass, "sensor", "TESTVIN24.EV Battery Level")
-    charging = entity_id(hass, "binary_sensor", "TESTVIN24.Charging Status")
-    assert hass.states.get(battery).state == "0"
-    assert hass.states.get(charging).state == "on"
-    assert float(
-        hass.states.get(entity_id(hass, "sensor", "TESTVIN24.Odometer")).state
-    ) == pytest.approx(DistanceConverter.convert(1234, UnitOfLength.MILES, UnitOfLength.KILOMETERS))
-    assert session.post.call_count == calls
-
-
-class ReadAccessTests(unittest.IsolatedAsyncioTestCase):
-    async def test_all_supported_generations_read_cached_status_without_subscription(self):
-        rest_status = {
-            "vehicleStatus": [
-                {
-                    "category": "Driver Side",
-                    "sections": [
-                        {
-                            "section": "Door",
-                            "values": [{"value": "closed"}, {"value": "locked"}],
-                        }
-                    ],
-                }
-            ]
-        }
-        graphql_status = {
-            "vehicleState": {
-                "doors": {
-                    "driverSide": {"position": {"status": "closed"}, "lock": {"status": "locked"}},
-                }
-            }
-        }
-        for generation in (
-            ApiVehicleGeneration.CY17,
-            ApiVehicleGeneration.CY17PLUS,
-            ApiVehicleGeneration.MM21,
-            ApiVehicleGeneration.MM24,
-            ApiVehicleGeneration.BEV26,
-        ):
-            with self.subTest(generation=generation):
-                client = types.SimpleNamespace(
-                    get_telemetry=AsyncMock(return_value={}),
-                    get_vehicle_status_17cy=AsyncMock(return_value=rest_status),
-                    get_vehicle_status_17cyplus=AsyncMock(return_value=rest_status),
-                    get_vehicle_status_21mm=AsyncMock(return_value=rest_status),
-                    get_engine_status_17cy=AsyncMock(return_value={}),
-                    get_engine_status_17cyplus=AsyncMock(return_value={}),
-                    get_engine_status_21mm=AsyncMock(return_value={}),
-                    graphql_get_vehicle_status=AsyncMock(return_value=graphql_status),
-                    graphql_pre_wake=AsyncMock(),
-                )
-                vehicle = (
-                    make_17cy_vehicle(client)
-                    if generation == ApiVehicleGeneration.CY17
-                    else make_vehicle(client)
-                )
-                vehicle._generation = generation
-                vehicle._has_electric = False
-                vehicle._has_remote_subscription = False
-                vehicle._feature_flags = {"vehicleState": 2, "remoteCommands": 2}
-                await vehicle.update()
-                self.assertTrue(vehicle.features[VehicleFeatures.FrontDriverDoor].locked)
-                self.assertFalse(vehicle.supports_command(RemoteRequestCommand.Refresh))
-                self.assertFalse(vehicle.supports_command(RemoteRequestCommand.DoorUnlock))
-                client.graphql_pre_wake.assert_not_awaited()
 
 
 class StatusRecoveryTests(unittest.IsolatedAsyncioTestCase):

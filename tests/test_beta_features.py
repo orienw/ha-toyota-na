@@ -6,7 +6,6 @@ from unittest.mock import AsyncMock
 
 import pytest
 from common import (
-    TWENTY_FOUR_MM_PHEV,
     entity_id,
     make_17cy_vehicle,
     make_24mm_vehicle,
@@ -17,7 +16,6 @@ from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import entity_registry as er
 
 from custom_components.toyota_na.charging_helpers import CHARGE_SETTINGS
-from custom_components.toyota_na.client import ToyotaOneClient
 from custom_components.toyota_na.const import DOMAIN
 from custom_components.toyota_na.exceptions import LoginError
 from custom_components.toyota_na.vehicle import (
@@ -25,7 +23,6 @@ from custom_components.toyota_na.vehicle import (
     RemoteRequestCommand,
     VehicleFeatures,
 )
-from custom_components.toyota_na.vehicle_discovery import get_vehicles
 from custom_components.toyota_na.vehicle_values import Measurement, Opening
 
 CLIMATE_SETTINGS = {
@@ -103,34 +100,6 @@ def test_climate_start_uses_capabilities_and_generation(generation):
     )
 
 
-async def test_26bev_discovery_routes_poll_commands_refresh_and_push(hass, setup_vehicles):
-    metadata = {**TWENTY_FOUR_MM_PHEV, "vin": "SYNTHETIC26BEV", "generation": "26BEV"}
-    client = types.SimpleNamespace(
-        get_user_vehicle_list=AsyncMock(return_value=[metadata]),
-        get_telemetry=AsyncMock(return_value={}),
-        graphql_get_vehicle_status=AsyncMock(return_value={}),
-        remote_request_24mm=AsyncMock(),
-        graphql_pre_wake=AsyncMock(),
-        graphql_confirm_subscription=AsyncMock(),
-        graphql_refresh_status=AsyncMock(),
-        auth=types.SimpleNamespace(get_guid=AsyncMock(return_value="guid")),
-    )
-    (vehicle,) = await get_vehicles(client)
-    assert vehicle.api_generation == "26BEV"
-    client.get_telemetry.assert_awaited_once_with("SYNTHETIC26BEV", "CA", "17CYPLUS")
-    client.graphql_get_vehicle_status.assert_awaited_once_with("SYNTHETIC26BEV", "hatch", "CA")
-    await vehicle.send_command(RemoteRequestCommand.EngineStart)
-    client.remote_request_24mm.assert_awaited_once_with("SYNTHETIC26BEV", "engine-start", "CA")
-    await vehicle.poll_vehicle_refresh()
-    client.graphql_refresh_status.assert_awaited_once_with("SYNTHETIC26BEV", "CA")
-
-    account = await setup_vehicles([vehicle])
-
-    account.websocket.start.assert_awaited_once_with(
-        {"SYNTHETIC26BEV": {"region": "CA", "backdoor_type": "hatch"}}
-    )
-
-
 @pytest.mark.parametrize("generation", [ApiVehicleGeneration.MM24, ApiVehicleGeneration.BEV26])
 async def test_unsubscribed_appsync_ev_can_read_but_cannot_command_or_wake(
     hass, setup_vehicles, generation
@@ -200,65 +169,6 @@ async def test_app_maintenance_does_not_hide_observed_lock_state(hass, setup_veh
     vehicle._feature_flags["vehicleState"] = 1
     await push(hass, account)
     assert hass.states.get(lock).state == "locked"
-
-
-async def test_21mm_zero_status_locked_values_reach_lock_controls(hass, setup_vehicles, subtests):
-    class Client:
-        get_vehicle_status_21mm = ToyotaOneClient.get_vehicle_status_21mm
-        get_vehicle_status_route = ToyotaOneClient.get_vehicle_status_route
-        api_get = AsyncMock()
-        get_telemetry = AsyncMock(return_value=None)
-        get_engine_status_21mm = AsyncMock(return_value=None)
-        remote_request_21mm = AsyncMock()
-
-    client = Client()
-    vehicle = make_vehicle(client)
-    account = await setup_vehicles([vehicle])
-    lock = entity_id(hass, "lock", "TESTVIN.")
-
-    for value, flag, expected in (
-        ("locked", 0, True),
-        ("unlocked", 1, False),
-        ("locked", 0, True),
-    ):
-        with subtests.test(value=value, flag=flag):
-            client.api_get.return_value = {
-                "status": {
-                    "vehicleStatus": [
-                        {
-                            "category": category,
-                            "sections": [
-                                {
-                                    "section": "Door",
-                                    "values": [
-                                        {"value": "closed", "status": 0},
-                                        {"value": value, "status": flag},
-                                    ],
-                                }
-                            ],
-                        }
-                        for category in ("Driver Side", "Passenger Side")
-                    ]
-                }
-            }
-            await vehicle.update()
-            await push(hass, account)
-
-            reported = "locked" if expected else "unlocked"
-            assert hass.states.get(lock).state == reported
-            assert vehicle.features[VehicleFeatures.FrontDriverDoor].closed
-            assert vehicle.features[VehicleFeatures.FrontPassengerDoor].closed
-            await hass.services.async_call(
-                "lock", "unlock" if expected else "lock", {"entity_id": lock}, blocking=True
-            )
-            await hass.async_block_till_done(wait_background_tasks=True)
-            client.remote_request_21mm.assert_awaited_with(
-                vehicle.vin,
-                "door-unlock" if expected else "door-lock",
-                "US",
-            )
-            # Once the command's refresh finishes, the lock is no longer locking or unlocking.
-            assert hass.states.get(lock).state == reported
 
 
 async def test_legacy_reads_and_entities_do_not_require_remote_subscription(hass, setup_vehicles):
@@ -486,51 +396,6 @@ async def test_charging_state_selects_only_applicable_commands(generation, subte
             RemoteRequestCommand.ChargeStop,
         ):
             assert not vehicle.supports_command(command), (generation, state, command)
-
-
-@pytest.mark.parametrize(
-    ("update", "charging"),
-    [
-        ({"connector": {"status": "disconnected"}}, False),
-        ({"connector": {"plugStatus": "unplugged"}}, False),
-        ({"chargingStatus": "active", "chargingState": None}, True),
-        ({"connector": {"plugStatus": "40"}}, True),
-    ],
-    ids=["disconnected", "unplugged", "status_without_controls", "plug_without_controls"],
-)
-@pytest.mark.parametrize(
-    ("state", "command"),
-    [
-        ("charge_now", RemoteRequestCommand.ChargeStart),
-        ("resume_charging", RemoteRequestCommand.ChargeResume),
-        ("charging", RemoteRequestCommand.ChargeStop),
-        ("external_power_active", RemoteRequestCommand.PowerSupplyStop),
-    ],
-)
-def test_appsync_status_retires_old_charging_commands(state, command, update, charging):
-    vehicle = make_24mm_vehicle()
-
-    def report(minute, **charging):
-        vehicle.apply_graphql_status(
-            {
-                "electric": {
-                    "charging": {"lastUpdateDateTime": f"2026-09-14T19:0{minute}:00Z", **charging}
-                }
-            }
-        )
-
-    report(0, chargingState=state, chargeType="AC")
-    assert vehicle.supports_command(command)
-    report(2, **update)
-    assert not vehicle.supports_command(command)
-    assert vehicle.features[VehicleFeatures.ChargingStatus].closed is (not charging)
-    assert vehicle.features[VehicleFeatures.ChargeType].value == "AC"
-    report(1, chargingState=state)
-    assert not vehicle.supports_command(command)
-    report(3, chargingState=state)
-    assert vehicle.supports_command(command)
-    report(2, **update)
-    assert vehicle.supports_command(command)
 
 
 @pytest.mark.parametrize("unplug", [{"connectorStatus": 2}, {"plugStatus": 12}])

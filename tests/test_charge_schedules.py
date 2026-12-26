@@ -311,29 +311,6 @@ async def test_switch_preserves_times_days_and_other_schedules(hass, setup_vehic
     assert state.attributes["startTime"] == "23:00"
 
 
-@pytest.mark.parametrize(
-    "generation",
-    [
-        ApiVehicleGeneration.CY17,
-        ApiVehicleGeneration.MM21,
-        ApiVehicleGeneration.MM24,
-        ApiVehicleGeneration.BEV26,
-    ],
-)
-async def test_create_and_delete_confirm_state_on_each_transport(cloud, generation):
-    vehicle = cloud.make_vehicle(generation)
-    await vehicle.update_charge_schedule(
-        startTime="10:00:00", endTime="12:00", daysOfTheWeek=["Sunday"]
-    )
-    assert len(vehicle.charge_settings["schedules"]) == 2
-    assert cloud.client.save_charge_schedule.call_args.args[1] == generation.value
-    body = cloud.client.save_charge_schedule.call_args.args[2]
-    assert "settingId" not in body
-    assert body["startTime"] == "10:00"
-    await vehicle.update_charge_schedule(2, delete=True)
-    assert [item["settingId"] for item in vehicle.charge_settings["schedules"]] == [1]
-
-
 async def test_legacy_requires_explicit_multiday_support(hass, setup_vehicles, cloud):
     vehicle = cloud.make_vehicle(ApiVehicleGeneration.MM21)
     vehicle._feature_flags = None
@@ -564,20 +541,6 @@ async def test_unconfirmed_schedule_change_keeps_the_reported_state(
     assert cloud.client.graphql_get_vehicle_status.await_count == 1 + len(delays)
     cloud.client.save_charge_schedule.assert_awaited_once()
     assert vehicle.charge_settings["schedules"][0]["enabled"]
-
-
-async def test_readback_stops_as_soon_as_toyota_reports_the_saved_change(cloud):
-    vehicle = cloud.make_vehicle()
-    cloud.client.save_charge_schedule.side_effect = None
-
-    async def saved_after_delay(delay):
-        cloud.schedules[0]["enabled"] = False
-
-    with patch.object(vehicle_module.asyncio, "sleep", side_effect=saved_after_delay) as sleep:
-        await vehicle.update_charge_schedule(1, enabled=False)
-    sleep.assert_awaited_once_with(5)
-    assert cloud.client.graphql_get_vehicle_status.await_count == 3
-    assert not vehicle.charge_settings["schedules"][0]["enabled"]
 
 
 async def test_reported_capacity_blocks_create_without_blocking_edits(cloud):

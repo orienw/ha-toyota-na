@@ -6,11 +6,18 @@ import unittest
 from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock, patch
 
-import test_appsync_transport as transport
-from appsync_doubles import CommandClient, Response, WebSocket, WebSocketSession
+from appsync_doubles import (
+    CommandClient,
+    HttpClient,
+    HttpSession,
+    Response,
+    WebSocket,
+    WebSocketSession,
+)
 from common import make_24mm_vehicle, make_vehicle
 
 from custom_components.toyota_na import appsync as appsync_module
+from custom_components.toyota_na import client as client_module
 from custom_components.toyota_na.vehicle import RemoteRequestCommand, VehicleFeatures
 
 
@@ -125,7 +132,7 @@ class RemoteRuntimeTests(unittest.IsolatedAsyncioTestCase):
         websocket = WebSocket()
         with (
             patch.object(
-                transport.client_module.aiohttp,
+                client_module.aiohttp,
                 "ClientSession",
                 return_value=WebSocketSession(websocket),
             ),
@@ -134,7 +141,7 @@ class RemoteRuntimeTests(unittest.IsolatedAsyncioTestCase):
             ),
         ):
             with self.assertRaisesRegex(RuntimeError, "accepted.*did not report completion"):
-                await transport.client_module.ToyotaOneClient.remote_request_24mm(
+                await client_module.ToyotaOneClient.remote_request_24mm(
                     CommandClient(), "TESTVIN24", "add-runtime"
                 )
 
@@ -151,18 +158,18 @@ class RemoteRuntimeTests(unittest.IsolatedAsyncioTestCase):
         with (
             patch.object(Response, "text", AsyncMock(return_value=json.dumps(payload))),
             patch.object(
-                transport.client_module.aiohttp,
+                client_module.aiohttp,
                 "ClientSession",
-                return_value=transport._HttpSession(),
+                return_value=HttpSession(),
             ),
         ):
-            result = await transport.client_module.ToyotaOneClient.graphql_get_vehicle_status(
-                transport._HttpClient(), "TESTVIN24"
+            result = await client_module.ToyotaOneClient.graphql_get_vehicle_status(
+                HttpClient(), "TESTVIN24"
             )
             self.assertEqual(payload["data"]["getVehicleStatus"], result)
             with self.assertRaisesRegex(RuntimeError, "No access"):
-                await transport.client_module.ToyotaOneClient.graphql_request(
-                    transport._HttpClient(),
+                await client_module.ToyotaOneClient.graphql_request(
+                    HttpClient(),
                     "SendRemoteCommand",
                     "mutation {}",
                     {},

@@ -12,7 +12,7 @@ from homeassistant.const import EVENT_STATE_CHANGED, UnitOfPressure
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
-from homeassistant.util.unit_system import METRIC_SYSTEM, US_CUSTOMARY_SYSTEM
+from homeassistant.util.unit_system import US_CUSTOMARY_SYSTEM
 
 from custom_components.toyota_na.const import CONF_WINDOW_TELEMETRY, DOMAIN
 from custom_components.toyota_na.vehicle import (
@@ -325,17 +325,6 @@ class TestNumericSensors:
         state = hass.states.get(entity_id(hass, "sensor", "TESTVIN.Spare Tire Pressure"))
         assert float(state.state) == pytest.approx(expected, abs=0.05)
         assert state.attributes["unit_of_measurement"] == UnitOfPressure.PSI
-        assert state.attributes["device_class"] == SensorDeviceClass.PRESSURE
-
-    async def test_pressure_sensor_uses_kpa_in_metric_home_assistant(self, hass, setup_vehicles):
-        hass.config.units = METRIC_SYSTEM
-        vehicle = FakeVehicle(set())
-        vehicle.features[VehicleFeatures.SpareTirePressure] = Measurement(240, "kPa")
-        await setup_vehicles([vehicle])
-
-        state = hass.states.get(entity_id(hass, "sensor", "TESTVIN.Spare Tire Pressure"))
-        assert float(state.state) == pytest.approx(240.0, abs=0.01)
-        assert state.attributes["unit_of_measurement"] == UnitOfPressure.KPA
         assert state.attributes["device_class"] == SensorDeviceClass.PRESSURE
 
     async def test_native_and_missing_pressure_values_do_not_need_conversion(

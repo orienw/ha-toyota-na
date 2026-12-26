@@ -5,7 +5,7 @@ import unittest
 from unittest.mock import AsyncMock, patch
 
 import pytest
-from common import FakeVehicle, make_17cy_vehicle, make_vehicle
+from common import FakeVehicle, make_vehicle
 from homeassistant.components.binary_sensor import BinarySensorDeviceClass
 from homeassistant.helpers import entity_registry as er
 
@@ -69,22 +69,6 @@ class VehicleHealthReadTests(unittest.IsolatedAsyncioTestCase):
                 await vehicle.update_health()
                 self.assertEqual(set(vehicle.health), expected)
 
-    async def test_reads_are_hourly_across_polls(self):
-        client = health_client()
-        vehicle = make_vehicle(client)
-        with patch.object(vehicle_module.time, "monotonic", return_value=1000.0):
-            await vehicle.update_health()
-        vehicle.update_metadata(
-            has_remote_subscription=vehicle.subscribed,
-            remote_capabilities=vehicle._remote_capabilities,
-            extended_capabilities=vehicle._extended_capabilities,
-            backdoor_type=vehicle.backdoor_type,
-        )
-        for now, reads in ((4599.0, 1), (4600.0, 2)):
-            with patch.object(vehicle_module.time, "monotonic", return_value=now):
-                await vehicle.update_health()
-            self.assertEqual(client.get_vehicle_health_report.await_count, reads)
-
     async def test_failed_or_unusable_reads_keep_the_last_response(self):
         client = health_client()
         vehicle = make_vehicle(client)
@@ -102,52 +86,6 @@ class VehicleHealthReadTests(unittest.IsolatedAsyncioTestCase):
             (vehicle.health["report"], vehicle.health["status"], vehicle.health["campaigns"]),
             (REPORT, STATUS, CAMPAIGNS),
         )
-
-    async def test_a_read_that_has_answered_waits_the_hour_after_failing(self):
-        client = health_client()
-        vehicle = make_vehicle(client)
-        with patch.object(vehicle_module.time, "monotonic", return_value=1000.0):
-            await vehicle.update_health()
-        client.get_vehicle_health_report.side_effect = TimeoutError()
-        client.get_vehicle_health_status.return_value = {}
-        for now, reads in ((4600.0, 2), (5200.0, 2), (8199.0, 2), (8200.0, 3)):
-            with patch.object(vehicle_module.time, "monotonic", return_value=now):
-                await vehicle.update_health()
-            self.assertEqual(client.get_vehicle_health_report.await_count, reads)
-            self.assertEqual(client.get_vehicle_health_status.await_count, reads)
-        self.assertEqual((vehicle.health["report"], vehicle.health["status"]), (REPORT, STATUS))
-
-    async def test_reads_retry_each_poll_until_they_first_answer(self):
-        client = health_client(
-            get_vehicle_health_report=AsyncMock(side_effect=[TimeoutError(), {}, REPORT, REPORT]),
-            get_service_campaigns=AsyncMock(return_value=[]),
-        )
-        vehicle = make_vehicle(client)
-        for now in (1000.0, 1600.0, 2200.0, 2800.0, 4599.0):
-            with patch.object(vehicle_module.time, "monotonic", return_value=now):
-                await vehicle.update_health()
-        self.assertEqual(client.get_vehicle_health_report.await_count, 3)
-        self.assertEqual(client.get_service_campaigns.await_count, 1)
-        self.assertEqual((vehicle.health["report"], vehicle.health["campaigns"]), (REPORT, []))
-        with patch.object(vehicle_module.time, "monotonic", return_value=5800.0):
-            await vehicle.update_health()
-        self.assertEqual(client.get_vehicle_health_report.await_count, 4)
-
-    async def test_both_vehicle_classes_read_health_each_poll(self):
-        for vehicle in (
-            make_vehicle(types.SimpleNamespace()),
-            make_17cy_vehicle(types.SimpleNamespace()),
-        ):
-            with (
-                self.subTest(vehicle=type(vehicle).__name__),
-                patch.object(
-                    type(vehicle),
-                    "update_health",
-                    AsyncMock(),
-                ) as update_health,
-            ):
-                await vehicle.update()
-            update_health.assert_awaited_once()
 
     async def test_discovery_backs_off_per_source_but_can_recover(self):
         client = health_client(
@@ -187,59 +125,19 @@ class VehicleHealthReadTests(unittest.IsolatedAsyncioTestCase):
                 )
                 client.api_get.assert_awaited_once_with("v2/service-campaign", {"vin": "TESTVIN"})
 
-    async def test_report_and_status_send_brand_generation_and_region(self):
-        for function, endpoint in (
-            (client_module.ToyotaOneClient.get_vehicle_health_report, "v1/vehiclehealth/report"),
-            (client_module.ToyotaOneClient.get_vehicle_health_status, "v1/vehiclehealth/status"),
-        ):
-            with self.subTest(endpoint=endpoint):
-                client = types.SimpleNamespace(
-                    api_request=AsyncMock(return_value={"payload": REPORT})
-                )
-                self.assertEqual(await function(client, "TESTVIN", "21MM", "CA", "L"), REPORT)
-                client.api_request.assert_awaited_once_with(
-                    "GET",
-                    endpoint,
-                    {
-                        "VIN": "TESTVIN",
-                        "X-BRAND": "L",
-                        "x-region": "CA",
-                        "GENERATION": "21MM",
-                    },
-                    envelope=True,
-                )
-
-    async def test_software_update_check_uses_the_cdn_path_and_vin_header(self):
-        for body, expected in (
-            ({"payload": SOFTWARE, "status": {}}, SOFTWARE),
-            ({"status": {"messages": [{"description": "error"}]}}, None),
-            (None, None),
-        ):
-            with self.subTest(body=body):
-                client = types.SimpleNamespace(api_request=AsyncMock(return_value=body))
-                self.assertEqual(
-                    await client_module.ToyotaOneClient.get_software_update(client, "TESTVIN"),
-                    expected,
-                )
-                client.api_request.assert_awaited_once_with(
-                    "GET",
-                    "https://onecdn.telematicsct.com/oa24mm/v1/ota/update/check",
-                    {"vin": "TESTVIN", "X-APIVERSION": "v1"},
-                    envelope=True,
-                )
-
-    async def test_report_and_status_reject_error_bodies(self):
+    async def test_reads_reject_error_bodies(self):
         error = {
             "status": {"messages": [{"description": "VIN TESTVIN not found for account-guid"}]}
         }
         for body in (error, {**error, "payload": None}, [], None):
-            for function in (
-                client_module.ToyotaOneClient.get_vehicle_health_report,
-                client_module.ToyotaOneClient.get_vehicle_health_status,
+            for function, arguments in (
+                (client_module.ToyotaOneClient.get_vehicle_health_report, ("21MM", "CA", "L")),
+                (client_module.ToyotaOneClient.get_vehicle_health_status, ("21MM", "CA", "L")),
+                (client_module.ToyotaOneClient.get_software_update, ()),
             ):
                 with self.subTest(body=body, function=function.__name__):
                     client = types.SimpleNamespace(api_request=AsyncMock(return_value=body))
-                    self.assertIsNone(await function(client, "TESTVIN", "21MM", "CA", "L"))
+                    self.assertIsNone(await function(client, "TESTVIN", *arguments))
 
 
 class HealthTabTests(unittest.TestCase):

@@ -8,13 +8,14 @@ picked up automatically and fail until they have example arguments. Run pytest w
 import inspect
 import json
 import time
+from uuid import UUID
 
 import pytest
 
 from custom_components.toyota_na.client import ToyotaOneClient
 
-# Generated per request.
-VOLATILE_HEADERS = {"x-correlationid", "x-correlation-id"}
+# Generated per request, so only their format is recorded.
+GENERATED_HEADERS = {"x-correlationid", "x-correlation-id"}
 
 # These differ from the client's own defaults, so a dropped argument shows.
 ARGUMENTS = {
@@ -79,9 +80,8 @@ class RecordingSession:
                 "method": method.upper(),
                 "url": str(url),
                 "headers": {
-                    key: value
+                    key: f"uuid{UUID(value).version}" if key.lower() in GENERATED_HEADERS else value
                     for key, value in sorted((headers or {}).items())
-                    if key.lower() not in VOLATILE_HEADERS
                 },
                 "body": body,
             }

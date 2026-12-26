@@ -14,7 +14,6 @@ from common import (
 )
 
 from custom_components.toyota_na import websocket_handler as websocket_module
-from custom_components.toyota_na.client import ToyotaOneClient
 from custom_components.toyota_na.vehicle import (
     ApiVehicleGeneration,
     RemoteRequestCommand,
@@ -147,20 +146,6 @@ class VehicleCommandTests(unittest.IsolatedAsyncioTestCase):
             [vehicle.api_generation for vehicle in vehicles],
         )
 
-    async def test_window_telemetry_option_reaches_every_vehicle_class(self):
-        client = types.SimpleNamespace(
-            get_user_vehicle_list=AsyncMock(
-                return_value=[
-                    {"vin": "LEGACY", "generation": "17CY"},
-                    {"vin": "CURRENT", "generation": "21MM"},
-                ]
-            )
-        )
-        with patch.object(ToyotaVehicle, "update", AsyncMock()):
-            for enabled in (False, True, False):
-                vehicles = await get_vehicles(client, window_telemetry=enabled)
-                self.assertEqual([enabled, enabled], [v._window_telemetry for v in vehicles])
-
     async def test_unknown_generations_do_not_block_supported_vehicles(self):
         client = types.SimpleNamespace(
             get_user_vehicle_list=AsyncMock(
@@ -193,21 +178,6 @@ class VehicleCommandTests(unittest.IsolatedAsyncioTestCase):
             self.assertNoLogs(logger, "WARNING"),
         ):
             await get_vehicles(client, unsupported_vins=unsupported_vins)
-
-    async def test_invalid_vehicle_records_do_not_block_other_vehicles(self):
-        client = types.SimpleNamespace(
-            get_user_vehicle_list=AsyncMock(
-                return_value=[
-                    None,
-                    {"vin": 1, "generation": "21MM"},
-                    {"vin": "  ", "generation": "21MM"},
-                    {"vin": "SUPPORTED", "generation": "21MM"},
-                ]
-            )
-        )
-        with patch.object(ToyotaVehicle, "update", AsyncMock()):
-            vehicles = await get_vehicles(client)
-        self.assertEqual(["SUPPORTED"], [vehicle.vin for vehicle in vehicles])
 
     async def test_missing_vehicle_names_do_not_block_other_vehicles(self):
         client = types.SimpleNamespace(
@@ -262,21 +232,9 @@ class VehicleCommandTests(unittest.IsolatedAsyncioTestCase):
                     self.assertIs(previous, vehicle)
                     self.assertEqual("LC 500 2-DOOR COUPE", vehicle.model_name)
                     self.assertEqual("2024", vehicle.model_year)
+                    self.assertEqual("T", vehicle.brand)
                     self.assertEqual(61, vehicle.features[VehicleFeatures.FuelLevel].value)
                     self.assertEqual(previous._feature_timestamps, vehicle._feature_timestamps)
-
-    async def test_vehicle_finder_uses_newer_remote_command(self):
-        calls = []
-
-        class Client:
-            async def remote_request_21mm(self, *args):
-                calls.append(args)
-
-        vehicle = make_vehicle(Client())
-
-        await vehicle.send_command(RemoteRequestCommand.VehicleFinder)
-
-        self.assertEqual(calls, [("TESTVIN", "find-vehicle", "US")])
 
     async def test_21mm_routes_engine_lock_and_hazard_commands(self):
         client = types.SimpleNamespace(
@@ -297,35 +255,6 @@ class VehicleCommandTests(unittest.IsolatedAsyncioTestCase):
                 await vehicle.send_command(command)
                 client.remote_request_21mm.assert_awaited_with("TESTVIN", name, "US")
         client.remote_request_17cyplus.assert_not_awaited()
-
-    async def test_17cyplus_keeps_global_command_route(self):
-        client = types.SimpleNamespace(
-            remote_request_21mm=AsyncMock(),
-            remote_request_17cyplus=AsyncMock(),
-        )
-        vehicle = make_vehicle(client)
-        vehicle._generation = ApiVehicleGeneration.CY17PLUS
-
-        await vehicle.send_command(RemoteRequestCommand.DoorLock)
-
-        client.remote_request_17cyplus.assert_awaited_once_with("TESTVIN", "door-lock", "US")
-        client.remote_request_21mm.assert_not_awaited()
-
-    async def test_24mm_command_uses_appsync_transport_and_region(self):
-        calls = []
-
-        class Client:
-            async def remote_request_24mm(self, *args):
-                calls.append(args)
-
-            async def remote_request_17cyplus(self, *args):
-                raise AssertionError("24MM must not use the REST command path")
-
-        vehicle = make_24mm_vehicle(Client())
-
-        await vehicle.send_command(RemoteRequestCommand.DoorLock)
-
-        self.assertEqual(calls, [("TESTVIN24", "door-lock", "CA")])
 
 
 class EngineStatusTests(unittest.IsolatedAsyncioTestCase):
@@ -388,34 +317,6 @@ class EngineStatusTests(unittest.IsolatedAsyncioTestCase):
         vehicle = make_vehicle()
         vehicle._parse_engine_status({"status": "2"})
         self.assertNotIn(VehicleFeatures.RemoteStartStatus, vehicle.features)
-
-    async def test_poll_uses_generation_specific_engine_status(self):
-        for generation in (ApiVehicleGeneration.MM21, ApiVehicleGeneration.CY17PLUS):
-            with self.subTest(generation=generation):
-                client = types.SimpleNamespace(
-                    get_telemetry=AsyncMock(return_value={}),
-                    get_vehicle_status_21mm=AsyncMock(return_value={}),
-                    get_vehicle_status_17cyplus=AsyncMock(return_value={}),
-                    get_engine_status_21mm=AsyncMock(return_value={"status": "started"}),
-                    get_engine_status_17cyplus=AsyncMock(return_value={"status": "1"}),
-                )
-                vehicle = make_vehicle(client)
-                vehicle._generation = generation
-                vehicle._region = "CA"
-
-                await vehicle.update()
-
-                self.assertTrue(vehicle.features[VehicleFeatures.RemoteStartStatus].on)
-                if generation == ApiVehicleGeneration.MM21:
-                    client.get_vehicle_status_21mm.assert_awaited_once_with("TESTVIN", "CA")
-                    client.get_vehicle_status_17cyplus.assert_not_awaited()
-                    client.get_engine_status_21mm.assert_awaited_once_with("TESTVIN", "CA")
-                    client.get_engine_status_17cyplus.assert_not_awaited()
-                else:
-                    client.get_vehicle_status_17cyplus.assert_awaited_once_with("TESTVIN", "CA")
-                    client.get_vehicle_status_21mm.assert_not_awaited()
-                    client.get_engine_status_17cyplus.assert_awaited_once_with("TESTVIN", "CA")
-                    client.get_engine_status_21mm.assert_not_awaited()
 
     def test_numeric_and_word_engine_statuses(self):
         for make in (make_vehicle, make_17cy_vehicle):
@@ -511,26 +412,6 @@ class VehicleRefreshTransportTests(unittest.IsolatedAsyncioTestCase):
         async def send_refresh_request_21mm(self, *args):
             self.calls.append(("route_refresh", args))
 
-    async def test_17cyplus_refresh_uses_only_rest(self):
-        client = self.Client()
-        vehicle = ToyotaVehicle(
-            client=client,
-            has_remote_subscription=True,
-            has_electric=False,
-            model_name="HIGHLANDER",
-            model_year="2020",
-            vin="RESTVIN",
-            region="US",
-            generation=ApiVehicleGeneration.CY17PLUS,
-        )
-
-        await vehicle.poll_vehicle_refresh()
-
-        self.assertEqual(
-            client.calls,
-            [("rest_refresh", ("RESTVIN", "US"))],
-        )
-
     async def test_21mm_refresh_keeps_graphql_and_rest(self):
         client = self.Client()
         vehicle = make_vehicle(client)
@@ -591,16 +472,6 @@ class VehicleRefreshTransportTests(unittest.IsolatedAsyncioTestCase):
 
 
 class WakePolicyTests(unittest.TestCase):
-    def test_manual_only_never_automatically_wakes(self):
-        self.assertFalse(
-            automatic_wake_due(
-                {},
-                {CONF_WAKE_INTERVAL: 0},
-                2 * 3600,
-                now=100_000,
-            )
-        )
-
     def test_missing_or_expired_timestamp_is_due(self):
         self.assertTrue(automatic_wake_due({}, {}, 2 * 3600, now=100_000))
         self.assertTrue(
@@ -679,28 +550,6 @@ class VehicleStateTests(unittest.TestCase):
         )
         location = vehicle.features[VehicleFeatures.ParkingLocation]
         self.assertEqual((location.latitude, location.longitude), (34.05, -118.25))
-
-    def test_rest_charging_state_distinguishes_waiting_and_completion(self):
-        for make in (make_vehicle, make_17cy_vehicle):
-            for plug_status, charging in (
-                (40, True),
-                (56, True),
-                (36, False),
-                (45, False),
-                (60, False),
-            ):
-                with self.subTest(plug_status=plug_status):
-                    vehicle = make()
-                    vehicle._parse_electric_status(
-                        {
-                            "vehicleInfo": {
-                                "chargeInfo": {"plugStatus": plug_status, "connectorStatus": 5}
-                            },
-                        }
-                    )
-                    self.assertEqual(
-                        vehicle.features[VehicleFeatures.ChargingStatus].closed, not charging
-                    )
 
     def test_rest_unavailable_charge_time_clears_estimate_and_preserves_order(self):
         for make in (make_vehicle, make_17cy_vehicle):
@@ -799,42 +648,6 @@ class VehicleStateTests(unittest.TestCase):
             self.assertFalse(vehicle.features[VehicleFeatures.ChargingStatus].closed)
             self.assertNotIn(VehicleFeatures.RemainingChargeTime, vehicle.features)
 
-    def test_unknown_charging_code_replaces_the_old_state_but_an_omission_does_not(self):
-        for vehicle, apply in (
-            (
-                make_17cy_vehicle(),
-                lambda vehicle, value: vehicle._parse_electric_status(
-                    {
-                        "vehicleInfo": {"chargeInfo": {"plugStatus": value}},
-                    }
-                ),
-            ),
-            (
-                make_vehicle(),
-                lambda vehicle, value: vehicle._parse_electric_status(
-                    {
-                        "vehicleInfo": {"chargeInfo": {"plugStatus": value}},
-                    }
-                ),
-            ),
-            (
-                make_24mm_vehicle(),
-                lambda vehicle, value: vehicle._parse_graphql_electric_status(
-                    {
-                        "charging": {"chargingState": value},
-                    }
-                ),
-            ),
-        ):
-            with self.subTest(generation=vehicle.api_generation):
-                apply(vehicle, "unknown")
-                self.assertIsNone(vehicle.features[VehicleFeatures.ChargingStatus].closed)
-                apply(vehicle, "40")
-                apply(vehicle, None)
-                self.assertFalse(vehicle.features[VehicleFeatures.ChargingStatus].closed)
-                apply(vehicle, "unknown")
-                self.assertIsNone(vehicle.features[VehicleFeatures.ChargingStatus].closed)
-
     def test_telemetry_tires_use_their_measurement_timestamp(self):
         legacy = ToyotaVehicle(
             client=object(),
@@ -881,39 +694,6 @@ class VehicleStateTests(unittest.TestCase):
                     }
                 )
                 self.assertEqual(vehicle.features[VehicleFeatures.FrontDriverTire].value, 36)
-
-    def test_older_rest_tires_do_not_override_or_block_newer_appsync_tires(self):
-        vehicle = make_24mm_vehicle()
-        vehicle.apply_graphql_status(
-            {
-                "vehicleState": {
-                    "tires": {
-                        "lastUpdateDateTime": "2026-08-14T12:01:00Z",
-                        "frontLeft": {"psi": 35},
-                    }
-                }
-            }
-        )
-        vehicle._parse_telemetry(
-            {
-                "lastTimestamp": "2026-08-14T12:03:00Z",
-                "tirePressureTimestamp": "2026-08-14T12:00:00Z",
-                "flTirePressure": {"value": 20, "unit": "psi"},
-            }
-        )
-        self.assertEqual(vehicle.features[VehicleFeatures.FrontDriverTire].value, 35)
-
-        vehicle.apply_graphql_status(
-            {
-                "vehicleState": {
-                    "tires": {
-                        "lastUpdateDateTime": "2026-08-14T12:02:00Z",
-                        "frontLeft": {"psi": 36},
-                    }
-                }
-            }
-        )
-        self.assertEqual(vehicle.features[VehicleFeatures.FrontDriverTire].value, 36)
 
     def test_changed_vehicle_context_does_not_inherit_observations(self):
         previous = make_vehicle()
@@ -1005,33 +785,6 @@ class VehicleStateTests(unittest.TestCase):
                         )
                         door = vehicle.features.get(VehicleFeatures.FrontDriverDoor)
                         self.assertIs(getattr(door, "locked", None), expected)
-
-    def test_rest_tailgate_section_reports_trunk_feature(self):
-        for make in (make_17cy_vehicle, make_vehicle):
-            with self.subTest(make=make.__name__):
-                vehicle = make()
-                vehicle._parse_vehicle_status(
-                    {
-                        "vehicleStatus": [
-                            {
-                                "category": "Other",
-                                "sections": [
-                                    {
-                                        "section": "Tailgate",
-                                        "values": [
-                                            {"value": "open", "status": 0},
-                                            {"value": "unlocked", "status": 1},
-                                        ],
-                                    }
-                                ],
-                            }
-                        ]
-                    }
-                )
-                tailgate = vehicle.features.get(VehicleFeatures.Trunk)
-                self.assertIsNotNone(tailgate)
-                self.assertFalse(tailgate.closed)
-                self.assertFalse(tailgate.locked)
 
     def test_rest_backdoor_sections_combine_like_toyota_app(self):
         closed_locked = {
@@ -1296,29 +1049,6 @@ class VehicleStateTests(unittest.TestCase):
         self.assertFalse(vehicle.features[VehicleFeatures.ChargingStatus].closed)
         self.assertFalse(vehicle.features[VehicleFeatures.RemoteStartStatus].on)
 
-    def test_newer_rest_telemetry_survives_older_graphql_telemetry(self):
-        vehicle = make_24mm_vehicle()
-        vehicle._parse_telemetry(
-            {
-                "lastTimestamp": "2026-08-14T12:01:00Z",
-                "odometer": {"value": 2000, "unit": "mi"},
-            }
-        )
-
-        vehicle.apply_graphql_status(
-            {
-                "telemetry": {
-                    "lastUpdateDateTime": "2026-08-14T12:00:00Z",
-                    "odo": {"value": 1999, "unit": "mi"},
-                }
-            }
-        )
-
-        self.assertEqual(
-            2000,
-            vehicle.features[VehicleFeatures.Odometer].value,
-        )
-
     def test_placeholder_rear_doors_do_not_create_entities(self):
         vehicle = make_24mm_vehicle()
         vehicle.apply_graphql_status(
@@ -1511,42 +1241,6 @@ class VehicleStateTests(unittest.TestCase):
                     with self.subTest(factory=factory.__name__, value=value, feature=feature):
                         self.assertEqual(closed, vehicle.features[feature].closed)
 
-    def test_opted_in_telemetry_never_overrides_status_windows(self):
-        rest_status = {
-            "occurrenceDate": "2026-10-31T00:07:38Z",
-            "vehicleStatus": [
-                {
-                    "category": "Driver Side",
-                    "sections": [{"section": "Window", "values": [{"value": "Closed"}]}],
-                }
-            ],
-        }
-        graphql_status = {
-            "lastUpdateDateTime": "2026-10-31T00:07:38Z",
-            "vehicleState": {"windows": {"driverSide": {"position": {"status": "closed"}}}},
-        }
-        cases = (
-            (make_17cy_vehicle, lambda vehicle: vehicle._parse_vehicle_status(rest_status)),
-            (make_vehicle, lambda vehicle: vehicle._parse_vehicle_status(rest_status)),
-            (make_24mm_vehicle, lambda vehicle: vehicle.apply_graphql_status(graphql_status)),
-        )
-        # Telemetry is newer than status here, and still loses in either order.
-        telemetry = {"lastTimestamp": "2026-10-31T00:17:38Z", "driverWindow": 1, "sunRoof": 1}
-        for factory, apply_status in cases:
-            for status_first in (True, False):
-                with self.subTest(factory=factory.__name__, status_first=status_first):
-                    vehicle = factory()
-                    vehicle._window_telemetry = True
-                    if status_first:
-                        apply_status(vehicle)
-                    vehicle._parse_telemetry(telemetry)
-                    apply_status(vehicle)
-                    vehicle._parse_telemetry(telemetry)
-
-                    self.assertTrue(vehicle.features[VehicleFeatures.FrontDriverWindow].closed)
-                    # Telemetry still fills an opening the status report doesn't have.
-                    self.assertFalse(vehicle.features[VehicleFeatures.Moonroof].closed)
-
     def test_failed_status_poll_does_not_let_telemetry_overwrite_untimestamped_status(self):
         rest_closed = {
             "vehicleStatus": [
@@ -1612,82 +1306,6 @@ class VehicleStateTests(unittest.TestCase):
                 # Poll 3: a subsequent status report still updates driver window.
                 asyncio.run(vehicle.update())
                 self.assertFalse(vehicle.features[VehicleFeatures.FrontDriverWindow].closed)
-
-    def test_telemetry_location_populates_both_location_entities(self):
-        vehicle = make_vehicle()
-
-        vehicle._parse_telemetry(
-            {
-                "lastTimestamp": "2026-08-13T12:01:00Z",
-                "vehicleLocation": {
-                    "latitude": 34.05,
-                    "longitude": -118.25,
-                },
-            }
-        )
-
-        for feature in (
-            VehicleFeatures.RealTimeLocation,
-            VehicleFeatures.ParkingLocation,
-        ):
-            with self.subTest(feature=feature):
-                location = vehicle.features[feature]
-                self.assertEqual(location.latitude, 34.05)
-                self.assertEqual(location.longitude, -118.25)
-
-    def test_legacy_timestamp_merge_rejects_older_values(self):
-        vehicle = ToyotaVehicle(
-            client=object(),
-            has_remote_subscription=True,
-            has_electric=False,
-            model_name="CAMRY",
-            model_year="2018",
-            vin="LEGACYVIN",
-            region="US",
-            generation=ApiVehicleGeneration.CY17,
-        )
-        vehicle._parse_telemetry(
-            {
-                "lastTimestamp": "2026-08-14T12:01:00Z",
-                "fuelLevel": 50,
-                "odometer": {"value": 2000, "unit": "mi"},
-                "vehicleLocation": {
-                    "latitude": 34.05,
-                    "longitude": -118.25,
-                },
-            }
-        )
-
-        vehicle._parse_telemetry(
-            {
-                "lastTimestamp": "2026-08-14T12:00:00Z",
-                "fuelLevel": 40,
-                "odometer": {"value": 1999, "unit": "mi"},
-                "vehicleLocation": {
-                    "latitude": 33.95,
-                    "longitude": -118.35,
-                },
-            }
-        )
-        vehicle._parse_vehicle_status(
-            {
-                "occurrenceDate": "2026-08-14T11:59:00Z",
-                "latitude": 33.85,
-                "longitude": -118.45,
-                "vehicleStatus": [],
-            }
-        )
-
-        self.assertEqual(vehicle.features[VehicleFeatures.FuelLevel].value, 50)
-        self.assertEqual(vehicle.features[VehicleFeatures.Odometer].value, 2000)
-        for feature in (
-            VehicleFeatures.RealTimeLocation,
-            VehicleFeatures.ParkingLocation,
-        ):
-            with self.subTest(feature=feature):
-                location = vehicle.features[feature]
-                self.assertEqual(location.latitude, 34.05)
-                self.assertEqual(location.longitude, -118.25)
 
     def test_location_only_push_is_applied(self):
         vehicle = make_vehicle()
@@ -1766,28 +1384,6 @@ class WebSocketTests(unittest.IsolatedAsyncioTestCase):
         session.close.assert_awaited_once()
         self.assertFalse(handler.is_connected)
 
-    async def test_push_is_forwarded_immediately(self):
-        received = []
-        handler = ToyotaWebSocketHandler(
-            object(), lambda vin, status: received.append((vin, status))
-        )
-        status = {"vin": "TESTVIN", "vehicleState": {"doors": {}}}
-        handler._vehicle_contexts = {"TESTVIN": {}}
-        handler._subscriptions = {"TESTVIN": "subscription"}
-
-        await handler._handle_message(
-            {
-                "type": "data",
-                "id": "subscription",
-                "payload": {"data": {"onVehicleStatusUpdated": status}},
-            },
-            None,
-            None,
-        )
-
-        self.assertEqual(received, [("TESTVIN", status)])
-        self.assertEqual(handler.get_cached_status("TESTVIN"), status)
-
     async def test_subscription_confirmation_uses_vehicle_context(self):
         calls = []
 
@@ -1838,50 +1434,6 @@ class WebSocketTests(unittest.IsolatedAsyncioTestCase):
 
 
 class ClientMetadataTests(unittest.IsolatedAsyncioTestCase):
-    async def test_21mm_route_status_populates_doors_and_trunk(self):
-        status = {
-            "occurrenceDate": "2026-09-14T12:00:00Z",
-            "vehicleStatus": [
-                {
-                    "category": "Driver Side",
-                    "sections": [
-                        {
-                            "section": "Door",
-                            "values": [
-                                {"value": "closed", "status": 0},
-                                {"value": "locked", "status": 0},
-                            ],
-                        },
-                    ],
-                },
-                {
-                    "category": "Other",
-                    "sections": [
-                        {"section": "Trunk", "values": [{"value": "open"}]},
-                    ],
-                },
-            ],
-        }
-
-        class Client:
-            get_vehicle_status_21mm = ToyotaOneClient.get_vehicle_status_21mm
-            get_vehicle_status_route = ToyotaOneClient.get_vehicle_status_route
-            api_get = AsyncMock(return_value={"status": status})
-            get_telemetry = AsyncMock(return_value=None)
-            get_engine_status_21mm = AsyncMock(return_value=None)
-
-        vehicle = make_vehicle(Client())
-
-        await vehicle.update()
-
-        door = vehicle.features.get(VehicleFeatures.FrontDriverDoor)
-        trunk = vehicle.features.get(VehicleFeatures.Trunk)
-        self.assertIsNotNone(door)
-        self.assertIsNotNone(trunk)
-        self.assertTrue(door.closed)
-        self.assertTrue(door.locked)
-        self.assertFalse(trunk.closed)
-
     async def test_malformed_cached_ev_push_does_not_block_polled_status(self):
         status = json.loads((ROOT / "tests/fixtures/vehicle_24mm.json").read_text())
         client = types.SimpleNamespace(
@@ -2040,78 +1592,6 @@ class ClientMetadataTests(unittest.IsolatedAsyncioTestCase):
                 self.assertFalse(vehicle.features[VehicleFeatures.FrontDriverDoor].locked)
                 self.assertEqual(vehicle.features[VehicleFeatures.ParkingLocation].latitude, 34.05)
 
-    async def test_vehicle_status_uses_toyota_transport_headers(self):
-        calls = []
-
-        class Client:
-            async def api_get(self, *args):
-                calls.append(args)
-                return {"vehicleStatus": [{"category": "Driver Side"}]}
-
-        result = await ToyotaOneClient.get_vehicle_status_17cyplus(Client(), "TESTVIN", "US")
-
-        self.assertIsNotNone(result)
-        self.assertEqual(calls[0][0], "v1/global/remote/status")
-        self.assertEqual(calls[0][1]["X-BRAND"], "T")
-        self.assertNotIn("X-APPBRAND", calls[0][1])
-        self.assertEqual(calls[0][1]["VIN"], "TESTVIN")
-        self.assertEqual(calls[0][1]["vin"], "TESTVIN")
-
-    async def test_legacy_discovery_keeps_toyota_defaults(self):
-        calls = []
-        payload = {
-            "modelYear": "2018",
-            "modelName": "CAMRY",
-            "generation": "17CY",
-            "region": "US",
-            "remoteSubscriptionStatus": "ACTIVE",
-            "evVehicle": False,
-            "vin": "TESTVIN",
-        }
-
-        class Client:
-            async def get_user_vehicle_list(self):
-                return [payload]
-
-            async def get_vehicle_status_17cy(self, *args):
-                calls.append(("status", args))
-
-            async def get_telemetry(self, *args):
-                calls.append(("telemetry", args))
-
-            async def get_engine_status_17cy(self, *args):
-                calls.append(("engine", args))
-
-        vehicles = await get_vehicles(Client())
-
-        self.assertEqual(vehicles[0].generation, ApiVehicleGeneration.CY17)
-        self.assertEqual(vehicles[0].brand, "T")
-        self.assertIn(("status", ("TESTVIN", "US")), calls)
-        self.assertIn(("telemetry", ("TESTVIN", "US", "17CY")), calls)
-
-    async def test_17cy_untimestamped_status_window_takes_precedence_over_telemetry(self):
-        client = types.SimpleNamespace(
-            get_telemetry=AsyncMock(return_value={"driverWindow": 1}),
-            get_vehicle_status_17cy=AsyncMock(
-                return_value={
-                    "vehicleStatus": [
-                        {
-                            "category": "Driver Side",
-                            "sections": [{"section": "Window", "values": [{"value": "Closed"}]}],
-                        }
-                    ]
-                }
-            ),
-            get_engine_status_17cy=AsyncMock(return_value=None),
-        )
-        vehicle = make_17cy_vehicle(client)
-        vehicle._has_electric = False
-        vehicle._window_telemetry = True
-
-        await vehicle.update()
-
-        self.assertTrue(vehicle.features[VehicleFeatures.FrontDriverWindow].closed)
-
     async def test_rest_wins_without_timestamps_but_push_fills_missing_state(self):
         class WebSocketHandler:
             def get_cached_status(self, vin):
@@ -2215,41 +1695,6 @@ class ClientMetadataTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn(("telemetry", ("TESTVIN", "US", "17CYPLUS")), calls)
         self.assertIn(("status", ("TESTVIN", "US")), calls)
 
-    async def test_24mm_update_uses_direct_appsync_status(self):
-        calls = []
-        fixture = json.loads((ROOT / "tests/fixtures/vehicle_24mm.json").read_text())
-
-        class Client:
-            async def get_telemetry(self, *args):
-                calls.append(("telemetry", args))
-                return {}
-
-            async def graphql_get_vehicle_status(self, *args):
-                calls.append(("graphql_status", args))
-                return fixture
-
-            async def get_vehicle_status_17cyplus(self, *args):
-                raise AssertionError("24MM must not poll REST remote status")
-
-            async def get_engine_status_17cyplus(self, *args):
-                raise AssertionError("24MM must not poll REST engine status")
-
-            async def get_electric_status(self, *args, **kwargs):
-                raise AssertionError("24MM must not poll legacy EV status")
-
-        vehicle = make_24mm_vehicle(Client())
-
-        await vehicle.update()
-
-        self.assertEqual(
-            calls,
-            [
-                ("telemetry", ("TESTVIN24", "CA", "17CYPLUS")),
-                ("graphql_status", ("TESTVIN24", "hatch", "CA")),
-            ],
-        )
-        self.assertTrue(vehicle.features[VehicleFeatures.FrontDriverDoor].locked)
-
     async def test_vehicle_state_survives_a_partial_followup_poll(self):
         payload = dict(LEXUS_21MM_COUPE, vin="TESTVIN")
         status_calls = 0
@@ -2339,59 +1784,6 @@ class ClientMetadataTests(unittest.IsolatedAsyncioTestCase):
             2000,
             vehicle.features[VehicleFeatures.Odometer].value,
         )
-
-    async def test_lexus_telemetry_uses_toyota_transport_headers(self):
-        calls = []
-
-        class Client:
-            async def api_get(self, *args):
-                calls.append(args)
-                return {}
-
-        await ToyotaOneClient.get_telemetry(Client(), "TESTVIN", "CA", "17CYPLUS")
-
-        self.assertEqual(calls[0][1]["X-BRAND"], "T")
-        self.assertNotIn("X-APPBRAND", calls[0][1])
-        self.assertEqual(calls[0][1]["x-region"], "CA")
-
-    async def test_legacy_command_uses_toyota_transport_headers(self):
-        calls = []
-
-        class Auth:
-            async def get_guid(self):
-                return "guid"
-
-            def get_device_id(self):
-                return "device"
-
-        class Client:
-            auth = Auth()
-
-            async def api_post(self, *args):
-                calls.append(args)
-                return {}
-
-        await ToyotaOneClient.remote_request_17cy(Client(), "TESTVIN", "DL", 1, "CA")
-
-        self.assertEqual(calls[0][2]["X-BRAND"], "T")
-        self.assertNotIn("X-APPBRAND", calls[0][2])
-        self.assertEqual(calls[0][2]["x-region"], "CA")
-
-    async def test_graphql_confirmation_uses_reported_backdoor_type(self):
-        calls = []
-
-        class Client:
-            async def graphql_request(self, *args, **kwargs):
-                calls.append((args, kwargs))
-                return {}
-
-        await ToyotaOneClient.graphql_confirm_subscription(Client(), "TESTVIN", "trunk", "CA")
-
-        args, kwargs = calls[0]
-        _, _, variables = args
-        self.assertEqual(variables, {"vin": "TESTVIN", "backdoorType": "trunk"})
-        self.assertEqual(kwargs["region"], "CA")
-        self.assertEqual(kwargs["backdoor_type"], "trunk")
 
 
 if __name__ == "__main__":

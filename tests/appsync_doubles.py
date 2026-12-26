@@ -4,6 +4,8 @@ import json
 
 import aiohttp
 
+from custom_components.toyota_na.client import ToyotaOneClient
+
 
 class Auth:
     async def get_access_token(self):
@@ -133,3 +135,25 @@ class Response:
 
     async def text(self):
         return json.dumps(self.body)
+
+
+class HttpSession:
+    def __init__(self):
+        self.headers = None
+        self.payload = None
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, exc_type, exc, traceback):
+        return False
+
+    def post(self, url, headers, data):
+        self.headers = headers
+        self.payload = json.loads(data)
+        return Response()
+
+
+class HttpClient(ToyotaOneClient):
+    def __init__(self):
+        super().__init__(auth=Auth())

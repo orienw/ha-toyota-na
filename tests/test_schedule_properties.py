@@ -192,6 +192,7 @@ async def test_charge_schedule_writes_preserve_other_schedules(generation, edits
     expected = [deepcopy(charge.SCHEDULE), {**new, "enabled": True, "settingId": 2}]
     with climate.fake_clock():
         await vehicle.update_charge_schedule(**new)
+        assert cloud.client.save_charge_schedule.call_args.args[1] == generation.value
         assert vehicle.charge_settings["schedules"] == expected
         for identifier, changes in edits:
             await vehicle.update_charge_schedule(identifier, **changes)

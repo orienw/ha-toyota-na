@@ -135,7 +135,8 @@ async def test_rest_vehicle_reads_into_entities(hass, toyota):
     )
     assert hass.states.get(warning).state == "off"
 
-    cloud.rest_status[REST_GAS["vin"]] = payloads.rest_status(1)
+    # Toyota nests some route responses under "status".
+    cloud.rest_status[REST_GAS["vin"]] = {"status": payloads.rest_status(1)}
     cloud.telemetry[REST_GAS["vin"]] = payloads.telemetry(1)
     await poll(hass, entry)
     assert hass.states.get(door).state == "on"

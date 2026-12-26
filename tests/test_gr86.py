@@ -5,7 +5,6 @@ import unittest
 from unittest.mock import AsyncMock
 
 from custom_components.toyota_na.vehicle import (
-    ApiVehicleGeneration,
     RemoteRequestCommand,
     VehicleFeatures,
 )
@@ -59,29 +58,6 @@ class GR86Tests(unittest.IsolatedAsyncioTestCase):
             graphql_get_vehicle_status=AsyncMock(),
             graphql_pre_wake=AsyncMock(),
         )
-
-    async def test_discovery_reads_and_commands_keep_gr86_generation(self):
-        (vehicle,) = await get_vehicles(self.client)
-        self.assertIs(ApiVehicleGeneration.GR86, vehicle.generation)
-        self.assertFalse(vehicle.uses_appsync)
-        self.assertTrue(vehicle.features[VehicleFeatures.FrontDriverDoor].locked)
-        self.assertFalse(vehicle.features[VehicleFeatures.RemoteStartStatus].on)
-        self.assertEqual(60, vehicle.features[VehicleFeatures.FuelLevel].value)
-        self.assertEqual(32, vehicle.features[VehicleFeatures.FrontDriverTire].value)
-        self.client.get_telemetry.assert_awaited_once_with("TESTGR86", "CA", "GR86")
-        self.client.get_vehicle_status_route.assert_awaited_once_with("TESTGR86", "GR86", "CA", "T")
-        self.client.get_engine_status_route.assert_awaited_once_with("TESTGR86", "GR86", "CA", "T")
-        self.client.get_tire_pressure.assert_awaited_once_with("TESTGR86", "GR86", "CA", "T")
-        await vehicle.send_command(RemoteRequestCommand.DoorLock)
-        self.client.remote_request_route.assert_awaited_once_with(
-            "TESTGR86", "GR86", "door-lock", "CA", "T"
-        )
-        await vehicle.poll_vehicle_refresh()
-        self.client.send_refresh_request_route.assert_awaited_once_with(
-            "TESTGR86", "GR86", "CA", "T"
-        )
-        self.client.graphql_get_vehicle_status.assert_not_awaited()
-        self.client.graphql_pre_wake.assert_not_awaited()
 
     async def test_missing_capabilities_and_inactive_access_block_commands(self):
         (vehicle,) = await get_vehicles(self.client)

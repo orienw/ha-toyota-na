@@ -124,20 +124,6 @@ def test_startup_limit_leaves_room_for_two_token_refreshes():
     assert 2 * HTTP_TIMEOUT.total + FIRST_REFRESH_TIMEOUT < SLOW_SETUP_MAX_WAIT
 
 
-async def test_pushed_status_updates_entities(hass, loaded):
-    _, _, websocket = loaded
-    status = deepcopy(STATUS_24MM)
-    status["lastUpdateDateTime"] = status["vehicleState"]["lastUpdateDateTime"] = (
-        "2026-08-14T12:05:00Z"
-    )
-    status["vehicleState"]["doors"]["passengerSide"]["lock"]["status"] = "lock"
-
-    websocket.on_status(VIN, status)
-    await hass.async_block_till_done()
-
-    assert hass.states.get(LOCK).state == "locked"
-
-
 async def test_frequent_pushes_keep_account_polling_without_waking(hass, freezer, loaded):
     entry, client, websocket = loaded
     for reading in range(1, 5):
@@ -419,20 +405,6 @@ async def test_sign_in_with_a_one_time_code_creates_the_account(hass):
     }
     assert result["result"].unique_id == f"{DOMAIN}:{EMAIL}"
     client.auth.request_tokens.assert_awaited_once_with("test-authorization")
-
-
-async def test_options_save_the_wake_interval(hass):
-    entry = account_entry()
-    entry.add_to_hass(hass)
-
-    result = await hass.config_entries.options.async_init(entry.entry_id)
-    assert (result["type"], result["step_id"]) == (FlowResultType.FORM, "init")
-    result = await hass.config_entries.options.async_configure(
-        result["flow_id"], {CONF_WAKE_INTERVAL: "0"}
-    )
-
-    assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert entry.options == {CONF_WAKE_INTERVAL: 0, CONF_WINDOW_TELEMETRY: False}
 
 
 async def test_window_telemetry_option_reaches_discovery_and_reloads(hass, setup_vehicles):

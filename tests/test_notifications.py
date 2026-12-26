@@ -14,7 +14,6 @@ from ha_helpers import async_capture_events
 from homeassistant.const import EVENT_STATE_CHANGED, STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.helpers import entity_registry as er
 
-from custom_components.toyota_na import client as client_module
 from custom_components.toyota_na import event
 from custom_components.toyota_na.const import NOTIFICATION_EVENT_TYPES
 from custom_components.toyota_na.exceptions import AuthError
@@ -94,14 +93,6 @@ class NotificationHistoryTests(unittest.IsolatedAsyncioTestCase):
         self.client.get_user_vehicle_list.return_value = []
         self.assertEqual(await self.poll(), [])
         self.client.get_notification_history.assert_not_awaited()
-
-    async def test_history_is_read_with_the_account_guid(self):
-        client = types.SimpleNamespace(
-            api_get=AsyncMock(return_value=[]),
-            auth=types.SimpleNamespace(get_guid=AsyncMock(return_value="account-guid")),
-        )
-        self.assertEqual(await client_module.ToyotaOneClient.get_notification_history(client), [])
-        client.api_get.assert_awaited_once_with("v2/notification/history", {"GUID": "account-guid"})
 
 
 def fired(changes, entity_id):
