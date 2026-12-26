@@ -21,6 +21,7 @@ from ha_helpers import MockConfigEntry
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.exceptions import ConfigEntryAuthFailed
+from toyota_cloud import ToyotaCloud
 
 from custom_components.toyota_na import auth as auth_module
 from custom_components.toyota_na import config_flow
@@ -854,15 +855,56 @@ async def test_startup_refresh_removes_saved_password_and_only_reauths_on_reject
         assert await hass.config_entries.async_unload(entry.entry_id)
 
 
-async def test_session_without_an_expiry_requests_sign_in_at_startup(hass):
+@pytest.mark.parametrize(
+    "field", ["expires_at", "updated_at", "access_token", "refresh_token", "id_token", "guid"]
+)
+async def test_null_session_field_requests_sign_in_at_startup(hass, field):
     entry = account_entry()
-    entry.data["tokens"]["expires_at"] = None
+    entry.data["tokens"][field] = None
     entry.add_to_hass(hass)
     assert not await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
     assert entry.state is ConfigEntryState.SETUP_ERROR
     assert reauth_flows(hass, entry)
     assert entry.reason == "No Toyota session is saved. Sign in again."
+
+
+@pytest.mark.parametrize("missing", ["guid", "refresh_token", "tokens", "null_tokens"])
+async def test_incomplete_session_can_sign_in_again_on_the_same_entry(hass, missing):
+    data = dict(account_entry().data)
+    data["tokens"]["guid"] = "guid"
+    if missing == "tokens":
+        del data["tokens"]
+    elif missing == "null_tokens":
+        data["tokens"] = None
+    else:
+        del data["tokens"][missing]
+    entry = MockConfigEntry(domain=DOMAIN, data=data)
+    entry.add_to_hass(hass)
+    cloud = ToyotaCloud([])
+    cloud.access_token = "access"
+    with patch(
+        "custom_components.toyota_na.async_create_clientsession", return_value=cloud.session
+    ):
+        assert not await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+        assert entry.reason == "No Toyota session is saved. Sign in again."
+        assert not cloud.requests
+        [flow] = reauth_flows(hass, entry)
+
+        service = SignInService(
+            authenticate=[PASSWORD_PROMPT, SIGNED_IN], authorize=[REDIRECT], access_token=[TOKENS]
+        )
+        with patch.object(aiohttp, "ClientSession", service):
+            result = await hass.config_entries.flow.async_configure(flow["flow_id"], CREDENTIALS)
+        await hass.async_block_till_done()
+
+    assert result["reason"] == "reauth_successful"
+    assert hass.config_entries.async_entries(DOMAIN) == [entry]
+    assert entry.state is ConfigEntryState.LOADED
+    assert entry.data["device_id"] == "test-device"
+    assert entry.data["tokens"]["refresh_token"] == "refresh"
+    assert entry.data["tokens"]["guid"] == "guid"
 
 
 class AuthPromptTests(unittest.IsolatedAsyncioTestCase):

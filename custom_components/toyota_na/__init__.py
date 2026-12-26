@@ -377,13 +377,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: ToyotaConfigEntry) -> bo
         del entry_data["password"]
         hass.config_entries.async_update_entry(entry, data=entry_data)
 
-    saved_tokens = entry.data["tokens"]
+    saved_tokens = entry.data.get("tokens")
 
     @callback
     def update_tokens(tokens: dict[str, Any]) -> None:
         nonlocal saved_tokens
         # A new sign-in can replace the session before the old entry finishes unloading.
-        if entry.data["tokens"] != saved_tokens:
+        if entry.data.get("tokens") != saved_tokens:
             return
         _LOGGER.debug("Tokens refreshed, updating ConfigEntry")
         hass.config_entries.async_update_entry(entry, data={**entry.data, "tokens": tokens})
@@ -406,7 +406,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ToyotaConfigEntry) -> bo
         hass.async_add_shutdown_job(HassJob(client.auth.stop_refreshes), SHUTDOWN_REFRESH_TIMEOUT)
     )
     try:
-        client.auth.set_tokens(saved_tokens)
         device_id = entry.data.get("device_id")
         if isinstance(device_id, str) and device_id:
             client.auth.set_device_id(device_id)

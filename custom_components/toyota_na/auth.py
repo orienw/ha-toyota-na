@@ -96,11 +96,8 @@ class ToyotaOneAuth:
         self.otp_callbacks: dict | None = None
         self._refresh_task: asyncio.Task[None] | None = None
         self._stopping = False
-        if initial_tokens:
-            try:
-                self.set_tokens(initial_tokens)
-            except KeyError, TypeError:
-                pass
+        if isinstance(initial_tokens, dict):
+            self._restore_tokens(initial_tokens)
 
     async def get_access_token(self):
         await self.check_tokens()
@@ -130,22 +127,22 @@ class ToyotaOneAuth:
             "clock": "unix",
         }
 
-    def set_tokens(self, tokens):
-        (
-            self._access_token,
-            self._refresh_token,
-            self._id_token,
-            self._expires_at,
-            self._updated_at,
-            self._guid,
-        ) = (
-            tokens["access_token"],
-            tokens["refresh_token"],
-            tokens["id_token"],
-            tokens["expires_at"],
-            tokens["updated_at"],
-            tokens["guid"],
-        )
+    def _restore_tokens(self, tokens):
+        """Leave an incomplete session signed out so setup requests reauthentication."""
+        for key in ("access_token", "refresh_token", "id_token", "guid"):
+            value = tokens.get(key)
+            if not isinstance(value, str) or not value:
+                return
+        for key in ("expires_at", "updated_at"):
+            if not isinstance(tokens.get(key), int | float):
+                return
+
+        self._access_token = tokens["access_token"]
+        self._refresh_token = tokens["refresh_token"]
+        self._id_token = tokens["id_token"]
+        self._guid = tokens["guid"]
+        self._expires_at = tokens["expires_at"]
+        self._updated_at = tokens["updated_at"]
         if tokens.get("clock") != "unix":
             # Refresh once rather than guessing the old session's timezone.
             self._expires_at = self._updated_at = 0

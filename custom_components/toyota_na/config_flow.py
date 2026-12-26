@@ -19,6 +19,11 @@ from .wake_policy import (
 _LOGGER = logging.getLogger(__name__)
 
 
+def _saved_guid(entry: config_entries.ConfigEntry) -> str | None:
+    tokens = entry.data.get("tokens")
+    return tokens.get("guid") if isinstance(tokens, dict) else None
+
+
 class ToyotaNAConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     """Config flow for Toyota (North America) connected services"""
 
@@ -142,7 +147,7 @@ class ToyotaNAConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         guid = data["tokens"].get("guid")
         if self.source == config_entries.SOURCE_REAUTH:
             entry = self._get_reauth_entry()
-            saved_guid = entry.data.get("tokens", {}).get("guid")
+            saved_guid = _saved_guid(entry)
             same_account = (
                 guid == saved_guid
                 if saved_guid
@@ -152,21 +157,14 @@ class ToyotaNAConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 return await self._async_user_step(None, {"base": "reauth_wrong_account"})
         else:
             entries = self._async_current_entries()
-            entry = next(
-                (
-                    item
-                    for item in entries
-                    if guid and item.data.get("tokens", {}).get("guid") == guid
-                ),
-                None,
-            )
+            entry = next((item for item in entries if guid and _saved_guid(item) == guid), None)
             if entry is None:
                 # Entries saved before the GUID was available can still match by email.
                 entry = next(
                     (
                         item
                         for item in entries
-                        if not item.data.get("tokens", {}).get("guid")
+                        if not _saved_guid(item)
                         and item.data.get("email", "").casefold() == data["email"].casefold()
                     ),
                     None,
