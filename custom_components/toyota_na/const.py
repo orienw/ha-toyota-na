@@ -19,54 +19,32 @@ from .vehicle import RemoteRequestCommand, VehicleFeatures
 
 DOMAIN = "toyota_na"
 
-DOOR_LOCK = "door_lock"
-DOOR_UNLOCK = "door_unlock"
-ENGINE_START = "engine_start"
-ENGINE_STOP = "engine_stop"
-HAZARDS_ON = "hazards_on"
-HAZARDS_OFF = "hazards_off"
-VEHICLE_FINDER = "find_vehicle"
-REFRESH = "refresh"
-CHARGE_START = "charge_start"
-CHARGE_RESUME = "charge_resume"
-CHARGE_STOP = "charge_stop"
-POWER_SUPPLY_STOP = "power_supply_stop"
-EXTEND_RUNTIME = "extend_runtime"
-SOUND_HORN = "sound_horn"
-HEADLIGHTS_ON = "headlights_on"
-SOUND_BUZZER = "sound_buzzer"
-TRUNK_LOCK = "trunk_lock"
-TRUNK_UNLOCK = "trunk_unlock"
-WINDOWS_OPEN = "windows_open"
-WINDOWS_CLOSE = "windows_close"
-MOONROOF_CLOSE = "moonroof_close"
-
 UPDATE_INTERVAL = 600
 REFRESH_STATUS_INTERVAL = 0
 CONF_WINDOW_TELEMETRY = "window_telemetry"
 
 COMMAND_MAP = {
-    DOOR_LOCK: RemoteRequestCommand.DoorLock,
-    DOOR_UNLOCK: RemoteRequestCommand.DoorUnlock,
-    ENGINE_START: RemoteRequestCommand.EngineStart,
-    ENGINE_STOP: RemoteRequestCommand.EngineStop,
-    HAZARDS_ON: RemoteRequestCommand.HazardsOn,
-    HAZARDS_OFF: RemoteRequestCommand.HazardsOff,
-    VEHICLE_FINDER: RemoteRequestCommand.VehicleFinder,
-    REFRESH: RemoteRequestCommand.Refresh,
-    CHARGE_START: RemoteRequestCommand.ChargeStart,
-    CHARGE_RESUME: RemoteRequestCommand.ChargeResume,
-    CHARGE_STOP: RemoteRequestCommand.ChargeStop,
-    POWER_SUPPLY_STOP: RemoteRequestCommand.PowerSupplyStop,
-    EXTEND_RUNTIME: RemoteRequestCommand.ExtendRuntime,
-    SOUND_HORN: RemoteRequestCommand.SoundHorn,
-    HEADLIGHTS_ON: RemoteRequestCommand.HeadlightsOn,
-    SOUND_BUZZER: RemoteRequestCommand.SoundBuzzer,
-    TRUNK_LOCK: RemoteRequestCommand.TrunkLock,
-    TRUNK_UNLOCK: RemoteRequestCommand.TrunkUnlock,
-    WINDOWS_OPEN: RemoteRequestCommand.WindowsOpen,
-    WINDOWS_CLOSE: RemoteRequestCommand.WindowsClose,
-    MOONROOF_CLOSE: RemoteRequestCommand.MoonroofClose,
+    "door_lock": RemoteRequestCommand.DoorLock,
+    "door_unlock": RemoteRequestCommand.DoorUnlock,
+    "engine_start": RemoteRequestCommand.EngineStart,
+    "engine_stop": RemoteRequestCommand.EngineStop,
+    "hazards_on": RemoteRequestCommand.HazardsOn,
+    "hazards_off": RemoteRequestCommand.HazardsOff,
+    "find_vehicle": RemoteRequestCommand.VehicleFinder,
+    "refresh": RemoteRequestCommand.Refresh,
+    "charge_start": RemoteRequestCommand.ChargeStart,
+    "charge_resume": RemoteRequestCommand.ChargeResume,
+    "charge_stop": RemoteRequestCommand.ChargeStop,
+    "power_supply_stop": RemoteRequestCommand.PowerSupplyStop,
+    "extend_runtime": RemoteRequestCommand.ExtendRuntime,
+    "sound_horn": RemoteRequestCommand.SoundHorn,
+    "headlights_on": RemoteRequestCommand.HeadlightsOn,
+    "sound_buzzer": RemoteRequestCommand.SoundBuzzer,
+    "trunk_lock": RemoteRequestCommand.TrunkLock,
+    "trunk_unlock": RemoteRequestCommand.TrunkUnlock,
+    "windows_open": RemoteRequestCommand.WindowsOpen,
+    "windows_close": RemoteRequestCommand.WindowsClose,
+    "moonroof_close": RemoteRequestCommand.MoonroofClose,
 }
 
 COMMAND_BUTTONS = (

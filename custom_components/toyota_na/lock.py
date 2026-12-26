@@ -12,14 +12,10 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from . import ToyotaCoordinator
 from .base_entity import ToyotaNABaseEntity
 from .command_refresh import refresh_after_command
-from .const import (
-    COMMAND_MAP,
-    COMMAND_REFRESH_DELAY,
-    DOOR_LOCK,
-    DOOR_UNLOCK,
-)
+from .const import COMMAND_REFRESH_DELAY
 from .entity_discovery import setup_entity_discovery
 from .service_helpers import translate_service_errors
+from .vehicle import RemoteRequestCommand
 from .wake_policy import record_vehicle_wake
 
 _LOGGER = logging.getLogger(__name__)
@@ -36,8 +32,8 @@ async def async_setup_entry(
     def discover_locks():
         for vehicle in coordinator.data or []:
             if vehicle.subscribed is False or not (
-                vehicle.supports_command(COMMAND_MAP[DOOR_LOCK])
-                and vehicle.supports_command(COMMAND_MAP[DOOR_UNLOCK])
+                vehicle.supports_command(RemoteRequestCommand.DoorLock)
+                and vehicle.supports_command(RemoteRequestCommand.DoorUnlock)
             ):
                 continue
             yield ToyotaLock(
@@ -69,11 +65,11 @@ class ToyotaLock(ToyotaNABaseEntity, LockEntity):
         super().__init__(*args)
         self._config_entry = config_entry
         # Commands still in progress by ID, oldest first.
-        self._commands: dict[int, str] = {}
+        self._commands: dict[int, RemoteRequestCommand] = {}
         self._command_id = 0
 
     @property
-    def _requested_command(self) -> str | None:
+    def _requested_command(self) -> RemoteRequestCommand | None:
         return next(reversed(self._commands.values()), None)
 
     @property
@@ -89,22 +85,22 @@ class ToyotaLock(ToyotaNABaseEntity, LockEntity):
 
     @property
     def is_locking(self):
-        return self._requested_command == DOOR_LOCK and self.is_locked is False
+        return self._requested_command == RemoteRequestCommand.DoorLock and self.is_locked is False
 
     @property
     def is_unlocking(self):
-        return self._requested_command == DOOR_UNLOCK and self.is_locked is True
+        return self._requested_command == RemoteRequestCommand.DoorUnlock and self.is_locked is True
 
     async def async_lock(self, **kwargs):
         """Lock all or specified locks. A code to lock the lock with may optionally be specified."""
-        await self.toggle_lock(DOOR_LOCK)
+        await self.toggle_lock(RemoteRequestCommand.DoorLock)
 
     async def async_unlock(self, **kwargs):
         """Unlock all or specified locks. A code to unlock the lock with may optionally be specified."""
-        await self.toggle_lock(DOOR_UNLOCK)
+        await self.toggle_lock(RemoteRequestCommand.DoorUnlock)
 
-    async def toggle_lock(self, command: str):
-        """Set the lock state via the provided command string."""
+    async def toggle_lock(self, command: RemoteRequestCommand):
+        """Set the lock state via the provided command."""
         if self.vehicle is not None:
             self._command_id += 1
             command_id = self._command_id
@@ -112,7 +108,7 @@ class ToyotaLock(ToyotaNABaseEntity, LockEntity):
             self.async_write_ha_state()
             try:
                 with translate_service_errors(self.coordinator):
-                    await self.vehicle.send_command(COMMAND_MAP[command])
+                    await self.vehicle.send_command(command)
             except Exception, asyncio.CancelledError:
                 self._commands.pop(command_id, None)
                 self.async_write_ha_state()
@@ -124,7 +120,7 @@ class ToyotaLock(ToyotaNABaseEntity, LockEntity):
         """Refresh coordinator state after a remote command."""
         try:
             await refresh_after_command(
-                self.coordinator, self.vin, COMMAND_MAP[command], delay=COMMAND_REFRESH_DELAY
+                self.coordinator, self.vin, command, delay=COMMAND_REFRESH_DELAY
             )
         except Exception as err:
             _LOGGER.debug("Post-command refresh failed: %s", err)
@@ -141,6 +137,6 @@ class ToyotaLock(ToyotaNABaseEntity, LockEntity):
             super().available
             and vehicle is not None
             and vehicle.subscribed
-            and vehicle.supports_command(COMMAND_MAP[DOOR_LOCK])
-            and vehicle.supports_command(COMMAND_MAP[DOOR_UNLOCK])
+            and vehicle.supports_command(RemoteRequestCommand.DoorLock)
+            and vehicle.supports_command(RemoteRequestCommand.DoorUnlock)
         )
