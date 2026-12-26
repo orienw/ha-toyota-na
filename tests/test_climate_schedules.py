@@ -331,6 +331,8 @@ class ClimateScheduleFormatTests(unittest.TestCase):
         for changes in (
             {"enabled": "false"},
             {"time": "25:00"},
+            {"time": "24:00"},
+            {"time": "T24:00"},
             {"time": "10:00:30"},
             {"time": None},
             {"days": []},

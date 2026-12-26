@@ -357,6 +357,9 @@ async def test_invalid_or_deleted_schedule_cannot_be_sent(cloud, subtests):
         (1, {"enabled": "false"}),
         (1.5, {"enabled": False}),
         (1, {"startTime": "25:00"}),
+        (1, {"startTime": "24:00"}),
+        (1, {"startTime": "T24:00"}),
+        (1, {"startTime": "2400"}),
         (1, {"startTime": "10:00:30"}),
         (1, {"daysOfTheWeek": []}),
         (1, {"daysOfTheWeek": ["Unknown"]}),
@@ -867,6 +870,8 @@ async def test_charge_schedule_accepts_yaml_time_objects_and_rejects_unknown_fie
     )
     assert body["startTime"] == "23:00"
     assert body["endTime"] == "07:00"
+    body = build_charge_schedule([], startTime="22:00", endTime="24:00", daysOfTheWeek=["Monday"])
+    assert body["endTime"] == "00:00"
     with pytest.raises(ValueError, match="HH:MM"):
         build_charge_schedule(
             [], startTime=time(23, 0, 30), endTime=time(7, 0), daysOfTheWeek=["Monday"]

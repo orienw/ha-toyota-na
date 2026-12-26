@@ -84,10 +84,13 @@ def schedule_identifier(value):
     return identifier
 
 
-def schedule_time(value):
+def schedule_time(value, *, end=False):
     if value is None:
         return None
     try:
+        # Python reads 24:00 as 00:00, which would start a day early.
+        if not end and str(value).removeprefix("T").startswith("24"):
+            raise ValueError
         parsed = value if isinstance(value, time) else time.fromisoformat(value)
         if parsed.second or parsed.microsecond or parsed.tzinfo:
             raise ValueError
@@ -122,8 +125,8 @@ def build_charge_schedule(schedules, identifier=None, **changes):
         body["settingId"] = identifier
     if not isinstance(body.get("enabled"), bool):
         raise ValueError("Schedule enabled must be true or false.")
-    for key in ("startTime", "endTime"):
-        body[key] = schedule_time(body.get(key))
+    body["startTime"] = schedule_time(body.get("startTime"))
+    body["endTime"] = schedule_time(body.get("endTime"), end=True)
     days = body.get("daysOfTheWeek")
     if not isinstance(days, list) or not days or any(day not in WEEKDAYS for day in days):
         raise ValueError("Choose at least one valid day of the week.")
@@ -138,7 +141,7 @@ def schedule_matches(schedule, desired):
         return (
             schedule.get("enabled") == desired["enabled"]
             and schedule_time(schedule.get("startTime")) == desired["startTime"]
-            and schedule_time(schedule.get("endTime")) == desired["endTime"]
+            and schedule_time(schedule.get("endTime"), end=True) == desired["endTime"]
             and set(schedule.get("daysOfTheWeek") or []) == set(desired["daysOfTheWeek"])
         )
     except ValueError:
