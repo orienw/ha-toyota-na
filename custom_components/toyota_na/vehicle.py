@@ -327,6 +327,11 @@ class ToyotaVehicle:
         "rearDriverSide": VehicleFeatures.RearDriverWindow,
         "rearPassengerSide": VehicleFeatures.RearPassengerWindow,
     }
+    _graphql_body_map = {
+        "glassHatch": VehicleFeatures.GlassHatch,
+        "hood": VehicleFeatures.Hood,
+        "moonroof": VehicleFeatures.Moonroof,
+    }
 
     _graphql_tire_map = {
         "frontLeft": VehicleFeatures.FrontDriverTire,
@@ -1035,6 +1040,18 @@ class ToyotaVehicle:
         self._features[feature] = Measurement(value, unit)
         return True
 
+    def _store_measurement(self, feature, measurement, observed_at, default_unit="") -> bool:
+        """Store a reading Toyota sent as a value and unit."""
+        measurement = measurement or {}
+        return self._store_numeric(
+            feature, measurement.get("value"), measurement.get("unit") or default_unit, observed_at
+        )
+
+    def _store_timestamp(self, feature, observed_at: datetime | None) -> None:
+        """Store when a set of readings was taken."""
+        if observed_at is not None:
+            self._store_numeric(feature, observed_at.timestamp(), observed_at=observed_at)
+
     def _store_session_reading(self, source, key, feature, observed_at, unit="") -> None:
         if key not in source:
             return
@@ -1249,10 +1266,7 @@ class ToyotaVehicle:
             return False
         for feature, (closed, locked) in self._rest_openings(categories).items():
             self._store_opening(feature, closed, locked, observed_at, from_status=True)
-        if observed_at is not None:
-            self._store_numeric(
-                VehicleFeatures.LastTimeStamp, observed_at.timestamp(), observed_at=observed_at
-            )
+        self._store_timestamp(VehicleFeatures.LastTimeStamp, observed_at)
         self._observe_status_time(observed_at)
         return True
 
@@ -1302,11 +1316,7 @@ class ToyotaVehicle:
             if updated_at is not None:
                 if latest is None or updated_at > latest:
                     latest = updated_at
-                self._store_numeric(
-                    VehicleFeatures.LastTimeStamp,
-                    updated_at.timestamp(),
-                    observed_at=updated_at,
-                )
+                self._store_timestamp(VehicleFeatures.LastTimeStamp, updated_at)
 
         location = status.get("location")
         if location:
@@ -1325,21 +1335,17 @@ class ToyotaVehicle:
                 vehicle_state.get("lastUpdateDateTime") or status.get("lastUpdateDateTime")
             )
 
-            doors = vehicle_state.get("doors")
-            if doors:
-                for door_key, feature in self._graphql_door_map.items():
-                    door = doors.get(door_key)
-                    if door:
-                        closed, locked = opening_state_from_graphql(door)
-                        self._store_opening(feature, closed, locked, observed_at, from_status=True)
-
-            windows = vehicle_state.get("windows")
-            if windows:
-                for win_key, feature in self._graphql_window_map.items():
-                    window = windows.get(win_key)
-                    if window:
-                        closed, _ = opening_state_from_graphql(window)
-                        self._store_opening(feature, closed, None, observed_at, from_status=True)
+            doors = vehicle_state.get("doors") or {}
+            for key, feature in self._graphql_door_map.items():
+                closed, locked = opening_state_from_graphql(doors.get(key) or {})
+                self._store_opening(feature, closed, locked, observed_at, from_status=True)
+            for openings, feature_map in (
+                (vehicle_state.get("windows") or {}, self._graphql_window_map),
+                (vehicle_state, self._graphql_body_map),
+            ):
+                for key, feature in feature_map.items():
+                    closed, _ = opening_state_from_graphql(openings.get(key) or {})
+                    self._store_opening(feature, closed, None, observed_at, from_status=True)
 
             tires = vehicle_state.get("tires") or {}
             tire_observed_at = parse_api_timestamp(
@@ -1347,12 +1353,8 @@ class ToyotaVehicle:
                 or vehicle_state.get("lastUpdateDateTime")
                 or status.get("lastUpdateDateTime")
             )
-            if tires and tire_observed_at is not None:
-                self._store_numeric(
-                    VehicleFeatures.LastTirePressureTimeStamp,
-                    tire_observed_at.timestamp(),
-                    observed_at=tire_observed_at,
-                )
+            if tires:
+                self._store_timestamp(VehicleFeatures.LastTirePressureTimeStamp, tire_observed_at)
             for tire_key, feature in self._graphql_tire_map.items():
                 tire = tires.get(tire_key) or {}
                 warning = tire.get("displayLowTirePressureWarning")
@@ -1384,16 +1386,6 @@ class ToyotaVehicle:
             self._store_opening(
                 VehicleFeatures.Trunk, closed, locked, observed_at, from_status=True
             )
-
-            for key, feature in (
-                ("glassHatch", VehicleFeatures.GlassHatch),
-                ("hood", VehicleFeatures.Hood),
-                ("moonroof", VehicleFeatures.Moonroof),
-            ):
-                opening = vehicle_state.get(key)
-                if opening:
-                    closed, _ = opening_state_from_graphql(opening)
-                    self._store_opening(feature, closed, None, observed_at, from_status=True)
 
             engine = vehicle_state.get("engine")
             if engine:
@@ -1435,12 +1427,8 @@ class ToyotaVehicle:
                 ("totalAverageFuelConsumption", VehicleFeatures.AverageFuelConsumption, ""),
                 ("averageFuelConsumptionSinceStart", VehicleFeatures.TripFuelConsumption, ""),
             ):
-                measurement = telemetry.get(key) or {}
-                self._store_numeric(
-                    feature,
-                    measurement.get("value"),
-                    measurement.get("unit") or default_unit,
-                    telemetry_observed_at,
+                self._store_measurement(
+                    feature, telemetry.get(key), telemetry_observed_at, default_unit
                 )
 
         trip_details = status.get("tripdetails") or {}
@@ -1452,13 +1440,7 @@ class ToyotaVehicle:
             ("tripB", VehicleFeatures.TripDetailsB),
             ("tripCount", VehicleFeatures.TripCount),
         ):
-            trip = trip_details.get(key) or {}
-            self._store_numeric(
-                feature,
-                trip.get("value"),
-                trip.get("unit") or "",
-                trip_observed_at,
-            )
+            self._store_measurement(feature, trip_details.get(key), trip_observed_at)
 
         self._parse_graphql_electric_status(
             status.get("electric"),
@@ -1474,7 +1456,6 @@ class ToyotaVehicle:
         observed_at = parse_api_timestamp(electric.get("lastUpdateDateTime")) or observed_at
         battery = electric.get("battery") or {}
         battery_observed_at = parse_api_timestamp(battery.get("lastUpdateDateTime")) or observed_at
-        charge_level = None
         level_keys: tuple[str, ...] = (
             "stateOfChargeDisplay",
             "plugInEnergy",
@@ -1485,33 +1466,16 @@ class ToyotaVehicle:
             # be far lower. Before 24MM the app shows only the level from REST.
             level_keys = ("plugInEnergy",) if self.uses_appsync else ()
         for key in level_keys:
-            measurement = battery.get(key)
-            if measurement and measurement.get("value") is not None:
-                charge_level = measurement
+            if self._store_measurement(
+                VehicleFeatures.ChargeLevel, battery.get(key), battery_observed_at, "%"
+            ):
                 break
-        if charge_level:
-            self._store_numeric(
-                VehicleFeatures.ChargeLevel,
-                charge_level.get("value"),
-                charge_level.get("unit") or "%",
-                battery_observed_at,
-            )
 
-        electric_range = battery.get("travelableDistance") or {}
-        self._store_numeric(
-            VehicleFeatures.ChargeDistance,
-            electric_range.get("value"),
-            electric_range.get("unit") or "",
-            battery_observed_at,
-        )
-
-        electric_range_ac = battery.get("travelableDistanceAC") or {}
-        self._store_numeric(
-            VehicleFeatures.ChargeDistanceAC,
-            electric_range_ac.get("value"),
-            electric_range_ac.get("unit") or "",
-            battery_observed_at,
-        )
+        for key, feature in (
+            ("travelableDistance", VehicleFeatures.ChargeDistance),
+            ("travelableDistanceAC", VehicleFeatures.ChargeDistanceAC),
+        ):
+            self._store_measurement(feature, battery.get(key), battery_observed_at)
 
         gasoline = electric.get("gasoline") or {}
         for source, feature in (
@@ -1524,11 +1488,9 @@ class ToyotaVehicle:
                 feature,
                 parse_api_timestamp(source.get("lastUpdateDateTime")) or observed_at,
             )
-        gasoline_range = gasoline.get("travelableDistance") or {}
-        self._store_numeric(
+        self._store_measurement(
             VehicleFeatures.GasolineRange,
-            gasoline_range.get("value"),
-            gasoline_range.get("unit") or "",
+            gasoline.get("travelableDistance"),
             parse_api_timestamp(gasoline.get("lastUpdateDateTime")) or observed_at,
         )
 
@@ -1586,24 +1548,14 @@ class ToyotaVehicle:
 
         observed_at = parse_api_timestamp(telemetry.get("lastTimestamp"))
         tire_observed_at = parse_api_timestamp(telemetry.get("tirePressureTimestamp"))
-        if observed_at is not None:
-            self._store_numeric(
-                VehicleFeatures.LastTimeStamp,
-                observed_at.timestamp(),
-                observed_at=observed_at,
-            )
+        self._store_timestamp(VehicleFeatures.LastTimeStamp, observed_at)
 
         for key, value in telemetry.items():
             if value is None or key == "lastTimestamp":
                 continue
 
             if key == "tirePressureTimestamp":
-                if tire_observed_at is not None:
-                    self._store_numeric(
-                        VehicleFeatures.LastTirePressureTimeStamp,
-                        tire_observed_at.timestamp(),
-                        observed_at=tire_observed_at,
-                    )
+                self._store_timestamp(VehicleFeatures.LastTirePressureTimeStamp, tire_observed_at)
                 continue
 
             if key == "fuelLevel":
@@ -1643,12 +1595,7 @@ class ToyotaVehicle:
                 if key.endswith("TirePressure") and tire_observed_at is not None:
                     feature_observed_at = tire_observed_at
                 if isinstance(value, dict) and "value" in value:
-                    self._store_numeric(
-                        feature,
-                        value["value"],
-                        value.get("unit") or "",
-                        feature_observed_at,
-                    )
+                    self._store_measurement(feature, value, feature_observed_at)
                 else:
                     self._store_numeric(feature, value, observed_at=feature_observed_at)
 
@@ -1804,12 +1751,7 @@ class ToyotaVehicle:
                     tire.get("unit") or "psi",
                     observed_at,
                 )
-        if observed_at is not None:
-            self._store_numeric(
-                VehicleFeatures.LastTirePressureTimeStamp,
-                observed_at.timestamp(),
-                observed_at=observed_at,
-            )
+        self._store_timestamp(VehicleFeatures.LastTirePressureTimeStamp, observed_at)
         if has_reading:
             self._tire_pressure = status
         return has_reading
