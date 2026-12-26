@@ -2,7 +2,8 @@
 
 A recording client answers every call from `payloads`. Each scenario polls twice, wakes the
 vehicle, then sends every supported command. The snapshot holds the client calls with their
-arguments and the vehicle's readings after each step, one line each. Run pytest with
+arguments and the vehicle's readings, one line each. Later readings list only what changed, and
+a variant lists only where it differs from the same vehicle's plain scenario. Run pytest with
 `--snapshot-update` only when a behavior change is intended, and review the snapshot diff.
 """
 
@@ -159,8 +160,9 @@ def scenario(generation, electric, **changes):
     }
 
 
+PLAIN_SCENARIOS = {vehicle: scenario(*vehicle) for vehicle in VEHICLES}
 SCENARIOS = [
-    *(scenario(*vehicle) for vehicle in VEHICLES),
+    *PLAIN_SCENARIOS.values(),
     *(scenario(*vehicle, status_fails_second_poll=True) for vehicle in VEHICLES),
     *(
         scenario(*vehicle, status_timestamped=False)
@@ -192,12 +194,17 @@ def scenario_id(scenario):
     return "-".join(parts)
 
 
-@pytest.mark.parametrize("scenario", SCENARIOS, ids=scenario_id)
-async def test_generation_behavior(scenario, snapshot, freezer):
-    freezer.move_to("2026-09-15T12:10:00Z")
+def changed(before: list[str], after: list[str]) -> list[str]:
+    """Return the readings that are new or different, then the names of those that are gone."""
+    names = {reading.partition(":")[0] for reading in after}
+    gone = [name for name in (r.partition(":")[0] for r in before) if name not in names]
+    return [reading for reading in after if reading not in before] + [f"{n} gone" for n in gone]
+
+
+async def behavior(scenario) -> dict:
     client = RecordingClient(scenario)
     known_vehicles = {}
-    result = {}
+    calls, polled = [], []
     for step in (0, 1):
         client.step = step
         client.calls = []
@@ -207,15 +214,15 @@ async def test_generation_behavior(scenario, snapshot, freezer):
             vehicles_by_vin=known_vehicles,
             unsupported_vins=set(),
         )
-        result[f"poll {step + 1} calls"] = client.calls
-        result[f"poll {step + 1} readings"] = readings(vehicle)
+        calls.append(client.calls)
+        polled.append(readings(vehicle))
 
     client.calls = []
     try:
         await vehicle.poll_vehicle_refresh()
     except Exception as err:
         client.calls.append(f"raised {type(err).__name__}: {err}")
-    result["wake calls"] = client.calls
+    wake_calls = client.calls
 
     commands, unsupported = [], []
     # Refresh is the wake above, not a command.
@@ -229,11 +236,29 @@ async def test_generation_behavior(scenario, snapshot, freezer):
         except Exception as err:
             client.calls.append(f"raised {type(err).__name__}: {err}")
         commands += [f"{command.name}: {call}" for call in client.calls] or [f"{command.name}:"]
-    result["commands"] = commands
-    result["unsupported commands"] = unsupported
-    after = readings(vehicle)
-    result["readings after commands"] = (
-        "same as poll 2" if after == result["poll 2 readings"] else after
-    )
+    return {
+        "poll 1 calls": calls[0],
+        "poll 1 readings": polled[0],
+        "poll 2 calls": calls[1],
+        "poll 2 changes": changed(polled[0], polled[1]),
+        "wake calls": wake_calls,
+        "commands": commands,
+        "unsupported commands": unsupported,
+        "changes after commands": changed(polled[1], readings(vehicle)),
+    }
 
+
+@pytest.mark.parametrize("scenario", SCENARIOS, ids=scenario_id)
+async def test_generation_behavior(scenario, snapshot, freezer):
+    freezer.move_to("2026-09-15T12:10:00Z")
+    result = await behavior(scenario)
+    plain_scenario = PLAIN_SCENARIOS[scenario["generation"], scenario["electric"]]
+    if scenario != plain_scenario:
+        expected = await behavior(plain_scenario)
+        differences = {key: value for key, value in result.items() if value != expected[key]}
+        if "poll 1 readings" in differences:
+            differences["poll 1 readings"] = changed(
+                expected["poll 1 readings"], result["poll 1 readings"]
+            )
+        result = differences
     assert result == snapshot
