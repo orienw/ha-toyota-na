@@ -32,12 +32,16 @@ from custom_components.toyota_na.wake_policy import (
         max_size=4,
     ),
 )
+@example(command=Command.EngineStart, replies=["off"] * 4)
 async def test_command_followups_stop_on_confirmation_removal_or_reauth(command, replies):
     lock = command in (Command.DoorLock, Command.DoorUnlock)
     target = "on" if command in (Command.DoorLock, Command.EngineStart) else "off"
     reads = []
 
     async def read(*args):
+        # The follow-up treats IndexError like a failed read and keeps going.
+        if len(reads) >= len(replies):
+            pytest.fail("Unexpected extra command follow-up")
         reply = replies[len(reads)]
         reads.append(reply)
         if reply == "timeout":
@@ -73,6 +77,7 @@ async def test_command_followups_stop_on_confirmation_removal_or_reauth(command,
         st.sampled_from(["fresh", "stale", "timeout", "removed", "reauth"]), min_size=3, max_size=3
     ),
 )
+@example(pushed=False, replies=["stale"] * 3)
 async def test_manual_refresh_follows_only_a_pending_upload(pushed, replies):
     calls = []
     vehicle = FakeVehicle(set())
@@ -81,6 +86,8 @@ async def test_manual_refresh_follows_only_a_pending_upload(pushed, replies):
     )
 
     async def read():
+        if len(calls) >= len(replies):
+            pytest.fail("Unexpected extra status read after a manual refresh")
         reply = replies[len(calls)]
         calls.append(reply)
         if reply == "fresh":
