@@ -205,7 +205,6 @@ class ToyotaNAOptionsFlow(config_entries.OptionsFlowWithReload):
         interval_options = {
             str(interval): label for interval, label in WAKE_INTERVAL_OPTIONS.items()
         }
-        interval_options.setdefault(str(current_interval), "Current default")
 
         return self.async_show_form(
             step_id="init",
