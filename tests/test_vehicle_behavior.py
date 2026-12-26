@@ -472,32 +472,29 @@ class VehicleRefreshTransportTests(unittest.IsolatedAsyncioTestCase):
 
 
 class WakePolicyTests(unittest.TestCase):
-    def test_missing_or_expired_timestamp_is_due(self):
-        self.assertTrue(automatic_wake_due({}, {}, 2 * 3600, now=100_000))
-        self.assertTrue(
-            automatic_wake_due({"last_refreshed_at": 92_800}, {}, 2 * 3600, now=100_000)
-        )
+    def test_wake_is_due_only_when_missing_or_expired(self):
+        for data, due in (
+            ({}, True),
+            ({"last_vehicle_wakes": [{"vin": "TESTVIN", "timestamp": 92_800}]}, True),
+            ({"last_vehicle_wakes": [{"vin": "TESTVIN", "timestamp": 99_000}]}, False),
+        ):
+            with self.subTest(data=data):
+                self.assertEqual(
+                    automatic_wake_due(data, {}, 2 * 3600, vin="TESTVIN", now=100_000), due
+                )
 
-    def test_recent_timestamp_is_not_due(self):
-        self.assertFalse(
-            automatic_wake_due({"last_refreshed_at": 99_000}, {}, 2 * 3600, now=100_000)
+    def test_wake_time_saved_before_per_vehicle_tracking_does_not_delay_a_wake(self):
+        # Older versions saved UTC read as local time, hours ahead of the real time in the US.
+        self.assertTrue(
+            automatic_wake_due(
+                {"last_refreshed_at": 128_800}, {}, 2 * 3600, vin="TESTVIN", now=100_000
+            )
         )
 
     def test_invalid_interval_uses_source_default(self):
         self.assertEqual(
             automatic_wake_interval({CONF_WAKE_INTERVAL: "never"}, 2 * 3600),
             2 * 3600,
-        )
-
-    def test_legacy_timestamp_applies_during_per_vehicle_migration(self):
-        self.assertFalse(
-            automatic_wake_due(
-                {"last_refreshed_at": 99_000},
-                {},
-                2 * 3600,
-                vin="LEGACYVIN",
-                now=100_000,
-            )
         )
 
 

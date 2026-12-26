@@ -28,7 +28,6 @@ from custom_components.toyota_na.vehicle_values import (
 from custom_components.toyota_na.wake_policy import (
     CONF_WAKE_INTERVAL,
     LAST_VEHICLE_WAKES,
-    LAST_WAKE_AT,
 )
 
 LC_CONTROLS = ["Remote Start", "Remote Stop", "Flash Hazards", "Find Vehicle", "Refresh Status"]
@@ -107,9 +106,7 @@ class TestButtons:
         assert vehicle.sent == [RemoteRequestCommand.EngineStart]
         assert vehicle.refresh_requests == 0
         assert account.get_vehicles.await_count == polls + 1
-        data = account.entry.data
-        assert LAST_WAKE_AT in data
-        assert data[LAST_VEHICLE_WAKES] == [{"vin": "TESTVIN", "timestamp": data[LAST_WAKE_AT]}]
+        assert [wake["vin"] for wake in account.entry.data[LAST_VEHICLE_WAKES]] == ["TESTVIN"]
 
     async def test_refresh_button_explicitly_requests_vehicle_status(self, hass, controls):
         vehicle, account = controls
@@ -120,8 +117,7 @@ class TestButtons:
         assert vehicle.refresh_requests == 1
         assert vehicle.status_reads == 3
         assert account.get_vehicles.await_count == polls
-        assert LAST_WAKE_AT in account.entry.data
-        assert account.entry.data[LAST_VEHICLE_WAKES][0]["vin"] == "TESTVIN"
+        assert [wake["vin"] for wake in account.entry.data[LAST_VEHICLE_WAKES]] == ["TESTVIN"]
 
     async def test_lock_command_does_not_issue_an_extra_vehicle_wake(self, hass, controls):
         vehicle, account = controls
@@ -135,7 +131,7 @@ class TestButtons:
         assert vehicle.refresh_requests == 0
         assert account.get_vehicles.await_count == polls
         assert vehicle.status_reads == 3
-        assert LAST_WAKE_AT in account.entry.data
+        assert [wake["vin"] for wake in account.entry.data[LAST_VEHICLE_WAKES]] == ["TESTVIN"]
 
     async def test_primary_lock_ignores_other_lockable_openings(self, hass, controls, subtests):
         vehicle, account = controls
