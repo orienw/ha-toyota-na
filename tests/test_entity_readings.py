@@ -144,12 +144,9 @@ async def test_each_opening_turns_on_only_its_own_entity(hass, toyota, generatio
         cloud.rest_status[vin] = rest_openings({expected})
         cloud.graphql_status[vin] = appsync_openings({expected})
         await poll(hass, entry)
-        on = {
-            name
-            for name in OPENINGS
-            if hass.states.get(entity_id(hass, "binary_sensor", f"{vin}.{name}")).state == "on"
-        }
-        assert on == {expected}
+        for name in OPENINGS:
+            state = hass.states.get(entity_id(hass, "binary_sensor", f"{vin}.{name}"))
+            assert state.state == ("on" if name == expected else "off"), (expected, name)
 
 
 REST_READINGS = {

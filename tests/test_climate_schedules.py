@@ -708,9 +708,9 @@ class TestClimateSchedules:
                 cloud.get_climate_schedules.reset_mock()
                 await vehicle.update_climate_schedules()
                 await schedules.push()
-                assert (cloud.get_climate_schedules.await_count == 1) is offered
-                # The schedule's switch is available only where schedules are supported.
-                assert (hass.states.get(schedules.switch(1)).state == "on") is offered
+                assert cloud.get_climate_schedules.await_count == int(offered)
+                state = hass.states.get(schedules.switch(1))
+                assert state.state == ("on" if offered else "unavailable")
 
     async def test_missing_or_malformed_responses_preserve_cached_schedules_and_block_writes(
         self, schedules, subtests

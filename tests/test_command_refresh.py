@@ -18,6 +18,7 @@ from common import (
 from ha_helpers import async_fire_time_changed
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
+from homeassistant.util.unit_system import US_CUSTOMARY_SYSTEM
 
 from custom_components.toyota_na import command_refresh
 from custom_components.toyota_na.const import DOMAIN
@@ -361,12 +362,13 @@ async def test_manual_refresh_timeout_still_publishes_completed_reads(
     )
     vehicle = make_vehicle(client)
     vehicle._parse_telemetry(payloads.telemetry(0))
+    hass.config.units = US_CUSTOMARY_SYSTEM
     account = await setup_vehicles([vehicle])
     sensor = entity_id(hass, "sensor", "TESTVIN.Odometer")
-    before = hass.states.get(sensor).state
+    assert hass.states.get(sensor).state == "12345"
     monkeypatch.setattr(command_refresh, "REFRESH_TIMEOUT", 0.05)
     async with asyncio.timeout(1):
         await command_refresh.follow_vehicle_refresh(account.coordinator, vehicle, None, delay=0)
     await hass.async_block_till_done()
     client.get_engine_status_21mm.assert_awaited_once()
-    assert hass.states.get(sensor).state != before
+    assert hass.states.get(sensor).state == "12346"

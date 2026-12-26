@@ -72,7 +72,7 @@ class TirePressureTests(unittest.IsolatedAsyncioTestCase):
                 vehicle = make_vehicle(client)
                 vehicle._feature_flags = flags
                 await vehicle.update_tire_pressure()
-                self.assertEqual(requested, client.get_tire_pressure.await_count == 1)
+                self.assertEqual(int(requested), client.get_tire_pressure.await_count)
 
     async def test_an_unusable_response_keeps_the_last_one_read(self):
         responses = [
