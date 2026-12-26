@@ -1,15 +1,14 @@
 """Schedule writes preserve unrelated data and confirm reported state."""
 
-import json
 import types
 from contextlib import contextmanager
 from copy import deepcopy
 from datetime import datetime, time
 from unittest.mock import AsyncMock, patch
 
-import aiohttp
 import pytest
 import voluptuous as vol
+from appsync_doubles import Auth, CallbackWebSocket, WebSocket, WebSocketSession
 from common import entity_id, make_17cy_vehicle, make_24mm_vehicle, set_up
 from ha_helpers import MockConfigEntry, async_capture_events
 from homeassistant.const import EVENT_STATE_CHANGED
@@ -772,7 +771,7 @@ async def test_schedule_writes_match_response_ids_when_callbacks_include_them(
     generation, method, identifiers, fields
 ):
     callback = {"vin": "TESTVIN24", "status": "COMPLETED", **fields}
-    websocket = _CallbackWebSocket(
+    websocket = CallbackWebSocket(
         [
             {"vin": "OTHER", "status": "COMPLETED", **fields},
             {"vin": "TESTVIN24", "appRequestNo": 41, "status": "COMPLETED"},
@@ -781,12 +780,12 @@ async def test_schedule_writes_match_response_ids_when_callbacks_include_them(
         ]
     )
     client = types.SimpleNamespace(
-        auth=_Auth(),
+        auth=Auth(),
         api_request=AsyncMock(return_value={"returnCode": "ONE-RES-10000", **identifiers}),
     )
     body = {key: value for key, value in SCHEDULE.items() if method != "POST" or key != "settingId"}
     with patch.object(
-        client_module.aiohttp, "ClientSession", return_value=_WebSocketSession(websocket)
+        client_module.aiohttp, "ClientSession", return_value=WebSocketSession(websocket)
     ):
         result = await client_module.ToyotaOneClient.save_charge_schedule(
             client, "TESTVIN24", generation, body, delete=method == "DELETE"
@@ -798,7 +797,7 @@ async def test_schedule_writes_match_response_ids_when_callbacks_include_them(
 
 
 async def test_routed_schedule_subscribes_before_write_and_waits_for_callback():
-    websocket = _WebSocket()
+    websocket = WebSocket()
 
     async def request(method, endpoint, headers, **kwargs):
         assert websocket.stage == 2
@@ -808,9 +807,9 @@ async def test_routed_schedule_subscribes_before_write_and_waits_for_callback():
         assert kwargs["json"]["startTime"] == "23:00"
         return {"returnCode": "ONE-RES-10000", "appRequestNo": 42}
 
-    client = types.SimpleNamespace(auth=_Auth(), api_request=AsyncMock(side_effect=request))
+    client = types.SimpleNamespace(auth=Auth(), api_request=AsyncMock(side_effect=request))
     with patch.object(
-        client_module.aiohttp, "ClientSession", return_value=_WebSocketSession(websocket)
+        client_module.aiohttp, "ClientSession", return_value=WebSocketSession(websocket)
     ):
         result = await client_module.ToyotaOneClient.save_charge_schedule(
             client,
@@ -925,104 +924,3 @@ async def test_schedule_services_preserve_failure_messages_with_ha_exception_typ
                 assert str(raised.value) == str(error)
                 assert raised.value.__cause__ is error
     assert account.entry.data == data
-
-
-# AppSync transport doubles, copied from the transport tests.
-class _Auth:
-    async def get_access_token(self):
-        return "token"
-
-    async def get_guid(self):
-        return "guid"
-
-    def get_device_id(self):
-        return "device"
-
-
-class _Message:
-    type = aiohttp.WSMsgType.TEXT
-
-    def __init__(self, body):
-        self.data = json.dumps(body)
-
-
-class _WebSocket:
-    def __init__(self):
-        self.sent = []
-        self.subscription_id = None
-        self.stage = 0
-
-    async def send_json(self, value):
-        self.sent.append(value)
-        if value.get("type") == "start":
-            self.subscription_id = value["id"]
-
-    async def receive(self):
-        if self.stage == 0:
-            body = {"type": "connection_ack"}
-        elif self.stage == 1:
-            body = {"type": "start_ack", "id": self.subscription_id}
-        else:
-            request_no = 41 if self.stage == 2 else 42
-            body = {
-                "type": "data",
-                "id": self.subscription_id,
-                "payload": {
-                    "data": {
-                        "onPostRemoteCallback": {
-                            "vin": "TESTVIN24",
-                            "appRequestNo": request_no,
-                            "status": "COMPLETED",
-                            "commandEnded": True,
-                        }
-                    }
-                },
-            }
-        self.stage += 1
-        return _Message(body)
-
-
-class _CallbackWebSocket(_WebSocket):
-    def __init__(self, callbacks):
-        super().__init__()
-        self.callbacks = list(callbacks)
-
-    async def receive(self):
-        if self.stage < 2:
-            return await super().receive()
-        return _Message(
-            {
-                "type": "data",
-                "id": self.subscription_id,
-                "payload": {"data": {"onPostRemoteCallback": self.callbacks.pop(0)}},
-            }
-        )
-
-
-class _SocketContext:
-    def __init__(self, websocket):
-        self.websocket = websocket
-
-    async def __aenter__(self):
-        return self.websocket
-
-    async def __aexit__(self, exc_type, exc, traceback):
-        return False
-
-
-class _WebSocketSession:
-    def __init__(self, websocket):
-        self.websocket = websocket
-        self.url = None
-        self.protocols = None
-
-    async def __aenter__(self):
-        return self
-
-    async def __aexit__(self, exc_type, exc, traceback):
-        return False
-
-    def ws_connect(self, url, protocols, heartbeat):
-        self.url = url
-        self.protocols = protocols
-        return _SocketContext(self.websocket)

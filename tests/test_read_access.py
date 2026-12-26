@@ -1,12 +1,12 @@
 """Cached readings and shutdown independently of command access."""
 
-import json
 import types
 import unittest
 from copy import deepcopy
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from appsync_doubles import Response
 from common import entity_id, make_17cy_vehicle, make_24mm_vehicle, make_vehicle
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import UnitOfLength
@@ -33,21 +33,6 @@ FIELD_ERROR = {
     "path": ["getVehicleStatus", "electric", "charging", "chargeSettings", "schedules"],
     "message": "Field failed",
 }
-
-
-class _Response:
-    def __init__(self, status=200, body=None):
-        self.status = status
-        self.body = {"data": {"getVehicleStatus": {"vin": "TESTVIN24"}}} if body is None else body
-
-    async def __aenter__(self):
-        return self
-
-    async def __aexit__(self, exc_type, exc, traceback):
-        return False
-
-    async def text(self):
-        return json.dumps(self.body)
 
 
 def appsync_client():
@@ -187,8 +172,8 @@ async def test_recovery_creates_battery_and_charging_entities_after_vehicle_upda
     vehicle = make_24mm_vehicle(appsync_client())
     session = http_session()
     session.post.side_effect = [
-        _Response(200, deepcopy(response)),
-        _Response(200, {"data": {"getVehicleStatus": healthy}}),
+        Response(200, deepcopy(response)),
+        Response(200, {"data": {"getVehicleStatus": healthy}}),
     ]
     with patch.object(client_module.aiohttp, "ClientSession", return_value=session):
         await vehicle.update()
@@ -295,8 +280,8 @@ class StatusRecoveryTests(unittest.IsolatedAsyncioTestCase):
                     "telemetry": {"odo": {"value": 999}},
                 }
                 self.session.post.side_effect = [
-                    _Response(200, {"data": {"getVehicleStatus": primary}, "errors": [self.error]}),
-                    _Response(200, {"data": {"getVehicleStatus": fallback}}),
+                    Response(200, {"data": {"getVehicleStatus": primary}, "errors": [self.error]}),
+                    Response(200, {"data": {"getVehicleStatus": fallback}}),
                 ]
                 await vehicle.update()
                 self.assertEqual(50, vehicle.features[VehicleFeatures.ChargeLevel].value)
@@ -344,10 +329,10 @@ class StatusRecoveryTests(unittest.IsolatedAsyncioTestCase):
                     fallback = {"lastUpdateDateTime": fallback_time, "electric": self.electric}
                     self.session.post.reset_mock()
                     self.session.post.side_effect = [
-                        _Response(
+                        Response(
                             200, {"data": {"getVehicleStatus": primary}, "errors": [self.error]}
                         ),
-                        _Response(200, {"data": {"getVehicleStatus": fallback}}),
+                        Response(200, {"data": {"getVehicleStatus": fallback}}),
                     ]
                     await vehicle.update()
                     self.assertEqual(2, self.session.post.call_count)
@@ -390,8 +375,8 @@ class StatusRecoveryTests(unittest.IsolatedAsyncioTestCase):
                 vehicle = make_24mm_vehicle(self.client)
                 self.session.post.reset_mock()
                 self.session.post.side_effect = [
-                    _Response(200, {"data": {"getVehicleStatus": primary}, "errors": [self.error]}),
-                    _Response(200, {"data": {"getVehicleStatus": fallback}}),
+                    Response(200, {"data": {"getVehicleStatus": primary}, "errors": [self.error]}),
+                    Response(200, {"data": {"getVehicleStatus": fallback}}),
                 ]
                 await vehicle.update()
                 self.assertEqual(2, self.session.post.call_count)

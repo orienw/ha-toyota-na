@@ -9,6 +9,16 @@ from urllib.parse import parse_qs, urlparse
 from uuid import UUID
 
 import aiohttp
+from appsync_doubles import (
+    Auth,
+    CallbackWebSocket,
+    CommandClient,
+    Message,
+    Response,
+    SocketContext,
+    WebSocket,
+    WebSocketSession,
+)
 
 from custom_components.toyota_na import appsync as appsync_module
 from custom_components.toyota_na import client as client_module
@@ -17,89 +27,7 @@ from custom_components.toyota_na import client as client_module
 SCHEMA_ERROR = {"message": "Validation error of type FieldUndefined: actualChargingRate"}
 
 
-class _Auth:
-    async def get_access_token(self):
-        return "token"
-
-    async def get_guid(self):
-        return "guid"
-
-    def get_device_id(self):
-        return "device"
-
-
-class _Message:
-    type = aiohttp.WSMsgType.TEXT
-
-    def __init__(self, body):
-        self.data = json.dumps(body)
-
-
-class _WebSocket:
-    def __init__(self):
-        self.sent = []
-        self.subscription_id = None
-        self.stage = 0
-
-    async def send_json(self, value):
-        self.sent.append(value)
-        if value.get("type") == "start":
-            self.subscription_id = value["id"]
-
-    async def receive(self):
-        if self.stage == 0:
-            body = {"type": "connection_ack"}
-        elif self.stage == 1:
-            body = {"type": "start_ack", "id": self.subscription_id}
-        else:
-            request_no = 41 if self.stage == 2 else 42
-            body = {
-                "type": "data",
-                "id": self.subscription_id,
-                "payload": {
-                    "data": {
-                        "onPostRemoteCallback": {
-                            "vin": "TESTVIN24",
-                            "appRequestNo": request_no,
-                            "status": "COMPLETED",
-                            "commandEnded": True,
-                        }
-                    }
-                },
-            }
-        self.stage += 1
-        return _Message(body)
-
-
-class _SocketContext:
-    def __init__(self, websocket):
-        self.websocket = websocket
-
-    async def __aenter__(self):
-        return self.websocket
-
-    async def __aexit__(self, exc_type, exc, traceback):
-        return False
-
-
-class _CallbackWebSocket(_WebSocket):
-    def __init__(self, callbacks):
-        super().__init__()
-        self.callbacks = list(callbacks)
-
-    async def receive(self):
-        if self.stage < 2:
-            return await super().receive()
-        return _Message(
-            {
-                "type": "data",
-                "id": self.subscription_id,
-                "payload": {"data": {"onPostRemoteCallback": self.callbacks.pop(0)}},
-            }
-        )
-
-
-class _StatusWebSocket(_WebSocket):
+class _StatusWebSocket(WebSocket):
     def __init__(self, statuses):
         super().__init__()
         self.statuses = list(statuses)
@@ -107,7 +35,7 @@ class _StatusWebSocket(_WebSocket):
     async def receive(self):
         if self.stage < 2:
             return await super().receive()
-        return _Message(
+        return Message(
             {
                 "type": "data",
                 "id": self.subscription_id,
@@ -125,54 +53,6 @@ class _StatusWebSocket(_WebSocket):
         )
 
 
-class _WebSocketSession:
-    def __init__(self, websocket):
-        self.websocket = websocket
-        self.url = None
-        self.protocols = None
-
-    async def __aenter__(self):
-        return self
-
-    async def __aexit__(self, exc_type, exc, traceback):
-        return False
-
-    def ws_connect(self, url, protocols, heartbeat):
-        self.url = url
-        self.protocols = protocols
-        return _SocketContext(self.websocket)
-
-
-class _CommandClient:
-    def __init__(self):
-        self.auth = _Auth()
-        self.command_calls = []
-
-    async def graphql_send_remote_command(self, vin, command, region):
-        self.command_calls.append((vin, command, region))
-        return {
-            "payload": {
-                "correlationId": "correlation",
-                "requestNo": 42,
-            }
-        }
-
-
-class _Response:
-    def __init__(self, status=200, body=None):
-        self.status = status
-        self.body = {"data": {"getVehicleStatus": {"vin": "TESTVIN24"}}} if body is None else body
-
-    async def __aenter__(self):
-        return self
-
-    async def __aexit__(self, exc_type, exc, traceback):
-        return False
-
-    async def text(self):
-        return json.dumps(self.body)
-
-
 class _HttpSession:
     def __init__(self):
         self.headers = None
@@ -187,12 +67,12 @@ class _HttpSession:
     def post(self, url, headers, data):
         self.headers = headers
         self.payload = json.loads(data)
-        return _Response()
+        return Response()
 
 
 class _HttpClient(client_module.ToyotaOneClient):
     def __init__(self):
-        super().__init__(auth=_Auth())
+        super().__init__(auth=Auth())
 
 
 class AppSyncTransportTests(unittest.IsolatedAsyncioTestCase):
@@ -208,7 +88,7 @@ class AppSyncTransportTests(unittest.IsolatedAsyncioTestCase):
             for fields in ({}, {"appRequestNo": None}):
                 with self.subTest(command=command, fields=fields):
                     callback = {"vin": "TESTVIN24", "status": "COMPLETED", **fields}
-                    websocket = _CallbackWebSocket(
+                    websocket = CallbackWebSocket(
                         [
                             {"vin": "OTHER", "status": "COMPLETED", **fields},
                             {"vin": "TESTVIN24", "appRequestNo": 41, "status": "ERROR"},
@@ -216,11 +96,11 @@ class AppSyncTransportTests(unittest.IsolatedAsyncioTestCase):
                             callback,
                         ]
                     )
-                    client = _CommandClient()
+                    client = CommandClient()
                     with patch.object(
                         client_module.aiohttp,
                         "ClientSession",
-                        return_value=_WebSocketSession(websocket),
+                        return_value=WebSocketSession(websocket),
                     ):
                         result = await client_module.ToyotaOneClient.remote_request_24mm(
                             client, "TESTVIN24", command
@@ -233,7 +113,7 @@ class AppSyncTransportTests(unittest.IsolatedAsyncioTestCase):
         for command in ("door-lock", "immediate-charge"):
             for fields in ({}, {"appRequestNo": None}):
                 with self.subTest(command=command, fields=fields):
-                    websocket = _CallbackWebSocket(
+                    websocket = CallbackWebSocket(
                         [
                             {
                                 "vin": "TESTVIN24",
@@ -246,11 +126,11 @@ class AppSyncTransportTests(unittest.IsolatedAsyncioTestCase):
                     with patch.object(
                         client_module.aiohttp,
                         "ClientSession",
-                        return_value=_WebSocketSession(websocket),
+                        return_value=WebSocketSession(websocket),
                     ):
                         with self.assertRaisesRegex(RuntimeError, "Vehicle rejected the operation"):
                             await client_module.ToyotaOneClient.remote_request_24mm(
-                                _CommandClient(), "TESTVIN24", command
+                                CommandClient(), "TESTVIN24", command
                             )
                     self.assertEqual([], websocket.callbacks)
 
@@ -261,11 +141,11 @@ class AppSyncTransportTests(unittest.IsolatedAsyncioTestCase):
                 with patch.object(
                     client_module.aiohttp,
                     "ClientSession",
-                    return_value=_WebSocketSession(websocket),
+                    return_value=WebSocketSession(websocket),
                 ):
                     with self.assertRaisesRegex(RuntimeError, "Vehicle rejected"):
                         await client_module.ToyotaOneClient.remote_request_24mm(
-                            _CommandClient(), "TESTVIN24", "engine-start"
+                            CommandClient(), "TESTVIN24", "engine-start"
                         )
                 self.assertEqual([], websocket.statuses)
 
@@ -282,18 +162,18 @@ class AppSyncTransportTests(unittest.IsolatedAsyncioTestCase):
                 with patch.object(
                     client_module.aiohttp,
                     "ClientSession",
-                    return_value=_WebSocketSession(websocket),
+                    return_value=WebSocketSession(websocket),
                 ):
                     result = await client_module.ToyotaOneClient.remote_request_24mm(
-                        _CommandClient(), "TESTVIN24", command
+                        CommandClient(), "TESTVIN24", command
                     )
                 self.assertEqual("completed", result["status"])
                 self.assertEqual([], websocket.statuses)
 
     async def test_remote_command_subscribes_before_sending_and_uses_region(self):
-        websocket = _WebSocket()
-        session = _WebSocketSession(websocket)
-        client = _CommandClient()
+        websocket = WebSocket()
+        session = WebSocketSession(websocket)
+        client = CommandClient()
         send = client.graphql_send_remote_command
 
         async def send_after_subscribing(*args):
@@ -339,7 +219,7 @@ class AppSyncTransportTests(unittest.IsolatedAsyncioTestCase):
         rejected = {"errorType": "APPSYNC-AUTH-403", "message": "Unauthorized"}
         refused = {"message": "Feature unavailable"}
 
-        class Refusing(_WebSocket):
+        class Refusing(WebSocket):
             """Answer the subscription with an error."""
 
             def __init__(self, error):
@@ -351,7 +231,7 @@ class AppSyncTransportTests(unittest.IsolatedAsyncioTestCase):
                     return await super().receive()
                 self.stage += 1
                 frame = {"type": "error", "id": self.subscription_id}
-                return _Message({**frame, "payload": {"errors": [self.error]}})
+                return Message({**frame, "payload": {"errors": [self.error]}})
 
         class Unreachable:
             """Fail the WebSocket handshake with an HTTP status."""
@@ -365,7 +245,7 @@ class AppSyncTransportTests(unittest.IsolatedAsyncioTestCase):
             async def __aexit__(self, exc_type, exc, traceback):
                 return False
 
-        class Session(_WebSocketSession):
+        class Session(WebSocketSession):
             def __init__(self, *connections):
                 super().__init__(None)
                 self.connections = list(connections)
@@ -374,17 +254,17 @@ class AppSyncTransportTests(unittest.IsolatedAsyncioTestCase):
                 connection = self.connections.pop(0)
                 if isinstance(connection, Unreachable):
                     return connection
-                return _SocketContext(connection)
+                return SocketContext(connection)
 
         for name, connections, refreshes, error in (
-            ("subscription", (Refusing(rejected), _WebSocket()), 1, None),
-            ("handshake", (Unreachable(401), _WebSocket()), 1, None),
+            ("subscription", (Refusing(rejected), WebSocket()), 1, None),
+            ("handshake", (Unreachable(401), WebSocket()), 1, None),
             ("rejected again", (Refusing(rejected), Refusing(rejected)), 1, "Unauthorized"),
             ("refused for another reason", (Refusing(refused),), 0, "Feature unavailable"),
             ("unreachable", (Unreachable(403),), 0, "HTTP 403"),
         ):
             with self.subTest(name):
-                client = _CommandClient()
+                client = CommandClient()
                 client.auth.check_tokens = AsyncMock()
                 client.auth.get_access_token = AsyncMock(side_effect=["token", "refreshed"])
                 with patch.object(
@@ -464,7 +344,7 @@ class GraphQLRecoveryTests(unittest.IsolatedAsyncioTestCase):
         ):
             with self.subTest(body=body):
                 self.session.post.reset_mock()
-                self.session.post.return_value = _Response(200, body)
+                self.session.post.return_value = Response(200, body)
                 self.assertIsNone(
                     await client_module.ToyotaOneClient.graphql_get_vehicle_status(
                         self.client, "TESTVIN24"
@@ -476,7 +356,7 @@ class GraphQLRecoveryTests(unittest.IsolatedAsyncioTestCase):
         for body in ([], {"data": ["invalid"]}):
             with self.subTest(body=body):
                 self.session.post.reset_mock()
-                self.session.post.return_value = _Response(200, body)
+                self.session.post.return_value = Response(200, body)
                 with self.assertRaisesRegex(RuntimeError, "invalid response"):
                     await client_module.ToyotaOneClient.graphql_refresh_status(
                         self.client, "TESTVIN24"
@@ -508,7 +388,7 @@ class GraphQLRecoveryTests(unittest.IsolatedAsyncioTestCase):
                 restored = electric if path[0] == "electric" else {"engine": {"running": True}}
                 self.session.post.reset_mock()
                 self.session.post.side_effect = [
-                    _Response(
+                    Response(
                         200,
                         {
                             "data": {"getVehicleStatus": state},
@@ -520,7 +400,7 @@ class GraphQLRecoveryTests(unittest.IsolatedAsyncioTestCase):
                             ],
                         },
                     ),
-                    _Response(
+                    Response(
                         200,
                         {
                             "data": {
@@ -558,7 +438,7 @@ class GraphQLRecoveryTests(unittest.IsolatedAsyncioTestCase):
             with self.subTest(electric=electric, path=path):
                 state = {"vin": "TESTVIN24", "electric": electric}
                 self.session.post.reset_mock()
-                self.session.post.return_value = _Response(
+                self.session.post.return_value = Response(
                     200,
                     {
                         "data": {"getVehicleStatus": state},
@@ -575,7 +455,7 @@ class GraphQLRecoveryTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_failed_partial_recovery_preserves_first_response(self):
         state = {"vin": "TESTVIN24", "electric": None, "telemetry": {"odo": {"value": 1234}}}
-        original = _Response(
+        original = Response(
             200,
             {
                 "data": {"getVehicleStatus": state},
@@ -587,14 +467,14 @@ class GraphQLRecoveryTests(unittest.IsolatedAsyncioTestCase):
                 ],
             },
         )
-        malformed = _Response()
+        malformed = Response()
         malformed.text = AsyncMock(return_value="not json")
         for failure, attempts in (
-            (_Response(503, {}), 4),
-            (_Response(403, {}), 2),
-            (_Response(200, []), 2),
-            (_Response(200, {"data": ["invalid"]}), 2),
-            (_Response(200, {"data": {"getVehicleStatus": None}}), 2),
+            (Response(503, {}), 4),
+            (Response(403, {}), 2),
+            (Response(200, []), 2),
+            (Response(200, {"data": ["invalid"]}), 2),
+            (Response(200, {"data": {"getVehicleStatus": None}}), 2),
             (original, 2),
             (malformed, 2),
             (aiohttp.ClientConnectionError("Disconnected"), 2),
@@ -614,7 +494,7 @@ class GraphQLRecoveryTests(unittest.IsolatedAsyncioTestCase):
         self.auth.check_tokens.assert_not_awaited()
 
     async def test_partial_recovery_does_not_hide_authentication_failure_or_cancellation(self):
-        original = _Response(
+        original = Response(
             200,
             {
                 "data": {"getVehicleStatus": {"vin": "TESTVIN24", "electric": None}},
@@ -630,7 +510,7 @@ class GraphQLRecoveryTests(unittest.IsolatedAsyncioTestCase):
                 self.session.post.reset_mock()
                 self.auth.check_tokens.reset_mock()
                 self.auth.check_tokens.side_effect = client_module.TokenExpired()
-                self.session.post.side_effect = [original, _Response(401, body)]
+                self.session.post.side_effect = [original, Response(401, body)]
                 with self.assertRaises(client_module.TokenExpired):
                     await client_module.ToyotaOneClient.graphql_get_vehicle_status(
                         self.client, "TESTVIN24"
@@ -644,7 +524,7 @@ class GraphQLRecoveryTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_optional_error_can_recover_a_null_vehicle_result(self):
         self.session.post.side_effect = [
-            _Response(
+            Response(
                 200,
                 {
                     "data": {"getVehicleStatus": None},
@@ -660,7 +540,7 @@ class GraphQLRecoveryTests(unittest.IsolatedAsyncioTestCase):
                     ],
                 },
             ),
-            _Response(),
+            Response(),
         ]
         self.assertEqual(
             {"vin": "TESTVIN24"},
@@ -672,10 +552,10 @@ class GraphQLRecoveryTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_transient_retry_budget_is_shared_with_fallback(self):
         self.session.post.side_effect = [
-            _Response(503, {}),
-            _Response(200, {"errors": [SCHEMA_ERROR]}),
-            _Response(503, {}),
-            _Response(503, {}),
+            Response(503, {}),
+            Response(200, {"errors": [SCHEMA_ERROR]}),
+            Response(503, {}),
+            Response(503, {}),
         ]
         with patch.object(client_module.asyncio, "sleep", AsyncMock()) as sleep:
             self.assertIsNone(
@@ -710,8 +590,8 @@ class GraphQLRecoveryTests(unittest.IsolatedAsyncioTestCase):
             with self.subTest(status=status, error=error):
                 self.session.post.reset_mock()
                 self.session.post.side_effect = [
-                    _Response(status, {"errors": [error], "data": data}),
-                    _Response(200, {"data": {"getVehicleStatus": state}}),
+                    Response(status, {"errors": [error], "data": data}),
+                    Response(200, {"data": {"getVehicleStatus": state}}),
                 ]
                 result = await client_module.ToyotaOneClient.graphql_get_vehicle_status(
                     self.client, "TESTVIN24", "hatch", "CA"
@@ -743,7 +623,7 @@ class GraphQLRecoveryTests(unittest.IsolatedAsyncioTestCase):
         self.auth.check_tokens.assert_not_awaited()
 
     async def test_status_fallback_is_bounded_and_does_not_replay_mutations(self):
-        self.session.post.return_value = _Response(200, {"errors": [SCHEMA_ERROR]})
+        self.session.post.return_value = Response(200, {"errors": [SCHEMA_ERROR]})
         self.assertIsNone(
             await client_module.ToyotaOneClient.graphql_get_vehicle_status(self.client, "TESTVIN24")
         )
@@ -762,9 +642,9 @@ class GraphQLRecoveryTests(unittest.IsolatedAsyncioTestCase):
     async def test_status_fallback_retains_token_recovery(self):
         self.auth.get_access_token.side_effect = ["old-token", "old-token", "fresh-token"]
         self.session.post.side_effect = [
-            _Response(200, {"errors": [SCHEMA_ERROR]}),
-            _Response(401, {}),
-            _Response(),
+            Response(200, {"errors": [SCHEMA_ERROR]}),
+            Response(401, {}),
+            Response(),
         ]
         self.assertEqual(
             {"vin": "TESTVIN24"},
@@ -795,7 +675,7 @@ class GraphQLRecoveryTests(unittest.IsolatedAsyncioTestCase):
         ):
             with self.subTest(status=status, data=data):
                 self.session.post.reset_mock()
-                self.session.post.return_value = _Response(status, {"data": data, "errors": errors})
+                self.session.post.return_value = Response(status, {"data": data, "errors": errors})
                 with patch.object(client_module.asyncio, "sleep", AsyncMock()):
                     result = await client_module.ToyotaOneClient.graphql_get_vehicle_status(
                         self.client, "TESTVIN24"
@@ -808,16 +688,16 @@ class GraphQLRecoveryTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_read_refreshes_rejected_tokens_once(self):
         for response in (
-            _Response(401, {}),
-            _Response(403, {"errorType": "APPSYNC-AUTH-403"}),
-            _Response(200, {"errors": [{"errorType": "APIGW-403"}]}),
-            _Response(200, {"errors": [{"message": "jwt expired"}]}),
+            Response(401, {}),
+            Response(403, {"errorType": "APPSYNC-AUTH-403"}),
+            Response(200, {"errors": [{"errorType": "APIGW-403"}]}),
+            Response(200, {"errors": [{"message": "jwt expired"}]}),
         ):
             with self.subTest(status=response.status, body=response.body):
                 self.auth.get_access_token.side_effect = ["old-token", "new-token"]
                 self.auth.check_tokens.reset_mock()
                 self.session.post.reset_mock()
-                self.session.post.side_effect = [response, _Response()]
+                self.session.post.side_effect = [response, Response()]
                 result = await client_module.ToyotaOneClient.graphql_request(
                     self.client, "Read", "query Read { vin }", {}, read_only=True
                 )
@@ -831,9 +711,9 @@ class GraphQLRecoveryTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_rejection_after_a_successful_refresh_fails_the_read_without_reauth(self):
         for response in (
-            _Response(401, {}),
-            _Response(403, {"errorType": "APPSYNC-AUTH-403"}),
-            _Response(200, {"errors": [{"errorType": "APIGW-403"}]}),
+            Response(401, {}),
+            Response(403, {"errorType": "APPSYNC-AUTH-403"}),
+            Response(200, {"errors": [{"errorType": "APIGW-403"}]}),
         ):
             with self.subTest(status=response.status):
                 self.auth.check_tokens.reset_mock()
@@ -848,7 +728,7 @@ class GraphQLRecoveryTests(unittest.IsolatedAsyncioTestCase):
                 self.auth.check_tokens.assert_awaited_once()
 
     async def test_failed_token_refresh_requests_reauthentication(self):
-        self.session.post.return_value = _Response(401, {})
+        self.session.post.return_value = Response(401, {})
         self.auth.check_tokens.side_effect = client_module.TokenExpired()
         with self.assertRaises(client_module.TokenExpired):
             await client_module.ToyotaOneClient.graphql_request(
@@ -857,15 +737,15 @@ class GraphQLRecoveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(1, self.session.post.call_count)
 
     async def test_vehicle_needs_two_token_refusals_and_a_success_rearms_the_refresh(self):
-        denied = _Response(401, {})
-        other_failure = _Response(403, {"message": "Feature unavailable"})
+        denied = Response(401, {})
+        other_failure = Response(403, {"message": "Feature unavailable"})
         for responses, refreshes in (
             ([denied, other_failure], 1),
             ([denied, denied], 2),
             ([other_failure], 2),
             ([denied], 2),
-            ([_Response()], 2),
-            ([denied, _Response()], 3),
+            ([Response()], 2),
+            ([denied, Response()], 3),
         ):
             self.session.post.reset_mock()
             self.session.post.side_effect = responses
@@ -875,9 +755,9 @@ class GraphQLRecoveryTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_permission_errors_do_not_refresh_and_partial_data_survives(self):
         for response, expected in (
-            (_Response(403, {"message": "Feature unavailable"}), None),
+            (Response(403, {"message": "Feature unavailable"}), None),
             (
-                _Response(
+                Response(
                     200,
                     {"errors": [{"message": "Feature unavailable"}], "data": {"vin": "TESTVIN"}},
                 ),
@@ -895,7 +775,7 @@ class GraphQLRecoveryTests(unittest.IsolatedAsyncioTestCase):
         self.auth.check_tokens.assert_not_awaited()
 
     async def test_mutation_auth_failure_refreshes_without_replaying(self):
-        self.session.post.return_value = _Response(401, {})
+        self.session.post.return_value = Response(401, {})
         with self.assertRaisesRegex(RuntimeError, "Credentials were refreshed"):
             await client_module.ToyotaOneClient.graphql_request(
                 self.client, "Write", "mutation Write { command }", {}
@@ -905,7 +785,7 @@ class GraphQLRecoveryTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_transient_read_retries_are_bounded_and_mutations_are_not_replayed(self):
         for status in (429, 503):
-            self.session.post.return_value = _Response(status, {})
+            self.session.post.return_value = Response(status, {})
             self.session.post.reset_mock()
             with patch.object(client_module.asyncio, "sleep", AsyncMock()) as sleep:
                 self.assertIsNone(
@@ -931,7 +811,7 @@ class GraphQLRecoveryTests(unittest.IsolatedAsyncioTestCase):
                 with self.subTest(operation=operation, status=status):
                     self.auth.check_tokens.reset_mock()
                     self.session.post.reset_mock()
-                    self.session.post.return_value = _Response(status, {})
+                    self.session.post.return_value = Response(status, {})
                     with patch.object(client_module.asyncio, "sleep", AsyncMock()) as sleep:
                         with self.assertRaises(RuntimeError):
                             await client_module.ToyotaOneClient.graphql_request(
@@ -951,7 +831,7 @@ class GraphQLRecoveryTests(unittest.IsolatedAsyncioTestCase):
         for status in (401, 503):
             with self.subTest(status=status):
                 self.session.post.reset_mock()
-                self.session.post.side_effect = [_Response(status, {}), _Response()]
+                self.session.post.side_effect = [Response(status, {}), Response()]
                 with patch.object(client_module.asyncio, "sleep", AsyncMock()):
                     result = await client_module.ToyotaOneClient.graphql_get_vehicle_status(
                         self.client, "TESTVIN24"

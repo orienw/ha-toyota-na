@@ -1,13 +1,13 @@
 """Reported charging choices and confirmed settings changes."""
 
 import asyncio
-import json
 import types
 from copy import deepcopy
 from unittest.mock import AsyncMock, patch
 
 import aiohttp
 import pytest
+from appsync_doubles import Auth, WebSocket, WebSocketSession
 from common import entity_id, make_24mm_vehicle
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
@@ -474,7 +474,7 @@ async def test_power_supply_stop_is_available_only_while_active():
 async def test_setting_mutations_wait_for_callback_after_subscription(
     variable, value, operation, key, variables, payload, stage
 ):
-    websocket = _WebSocket()
+    websocket = WebSocket()
 
     async def mutate(*args, **kwargs):
         assert websocket.stage == 2
@@ -483,9 +483,9 @@ async def test_setting_mutations_wait_for_callback_after_subscription(
         assert kwargs["region"] == "CA"
         return {key: {"payload": payload}}
 
-    client = types.SimpleNamespace(auth=_Auth(), graphql_request=AsyncMock(side_effect=mutate))
+    client = types.SimpleNamespace(auth=Auth(), graphql_request=AsyncMock(side_effect=mutate))
     with patch.object(
-        client_module.aiohttp, "ClientSession", return_value=_WebSocketSession(websocket)
+        client_module.aiohttp, "ClientSession", return_value=WebSocketSession(websocket)
     ):
         result = await client_module.ToyotaOneClient.update_charge_settings(
             client, "TESTVIN24", variable, value, "CA"
@@ -495,7 +495,7 @@ async def test_setting_mutations_wait_for_callback_after_subscription(
 
 
 async def test_commands_for_one_vehicle_are_serialized():
-    client = types.SimpleNamespace(auth=_Auth())
+    client = types.SimpleNamespace(auth=Auth())
     active = 0
     peak = 0
 
@@ -514,87 +514,3 @@ async def test_commands_for_one_vehicle_are_serialized():
             )
         )
     assert peak == 1
-
-
-# AppSync transport doubles, copied from the transport tests.
-class _Auth:
-    async def get_access_token(self):
-        return "token"
-
-    async def get_guid(self):
-        return "guid"
-
-    def get_device_id(self):
-        return "device"
-
-
-class _Message:
-    type = aiohttp.WSMsgType.TEXT
-
-    def __init__(self, body):
-        self.data = json.dumps(body)
-
-
-class _WebSocket:
-    def __init__(self):
-        self.sent = []
-        self.subscription_id = None
-        self.stage = 0
-
-    async def send_json(self, value):
-        self.sent.append(value)
-        if value.get("type") == "start":
-            self.subscription_id = value["id"]
-
-    async def receive(self):
-        if self.stage == 0:
-            body = {"type": "connection_ack"}
-        elif self.stage == 1:
-            body = {"type": "start_ack", "id": self.subscription_id}
-        else:
-            request_no = 41 if self.stage == 2 else 42
-            body = {
-                "type": "data",
-                "id": self.subscription_id,
-                "payload": {
-                    "data": {
-                        "onPostRemoteCallback": {
-                            "vin": "TESTVIN24",
-                            "appRequestNo": request_no,
-                            "status": "COMPLETED",
-                            "commandEnded": True,
-                        }
-                    }
-                },
-            }
-        self.stage += 1
-        return _Message(body)
-
-
-class _SocketContext:
-    def __init__(self, websocket):
-        self.websocket = websocket
-
-    async def __aenter__(self):
-        return self.websocket
-
-    async def __aexit__(self, exc_type, exc, traceback):
-        return False
-
-
-class _WebSocketSession:
-    def __init__(self, websocket):
-        self.websocket = websocket
-        self.url = None
-        self.protocols = None
-
-    async def __aenter__(self):
-        return self
-
-    async def __aexit__(self, exc_type, exc, traceback):
-        return False
-
-    def ws_connect(self, url, protocols, heartbeat):
-        self.url = url
-        self.protocols = protocols
-        return _SocketContext(self.websocket)

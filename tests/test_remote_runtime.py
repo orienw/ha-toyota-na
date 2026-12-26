@@ -7,6 +7,7 @@ from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock, patch
 
 import test_appsync_transport as transport
+from appsync_doubles import CommandClient, Response, WebSocket, WebSocketSession
 from common import make_24mm_vehicle, make_vehicle
 
 from custom_components.toyota_na import appsync as appsync_module
@@ -121,12 +122,12 @@ class RemoteRuntimeTests(unittest.IsolatedAsyncioTestCase):
         client.remote_request_24mm.assert_not_awaited()
 
     async def test_timed_out_callback_reports_acceptance_without_claiming_completion(self):
-        websocket = transport._WebSocket()
+        websocket = WebSocket()
         with (
             patch.object(
                 transport.client_module.aiohttp,
                 "ClientSession",
-                return_value=transport._WebSocketSession(websocket),
+                return_value=WebSocketSession(websocket),
             ),
             patch.object(
                 appsync_module, "_wait_for_remote_command_result", side_effect=TimeoutError
@@ -134,7 +135,7 @@ class RemoteRuntimeTests(unittest.IsolatedAsyncioTestCase):
         ):
             with self.assertRaisesRegex(RuntimeError, "accepted.*did not report completion"):
                 await transport.client_module.ToyotaOneClient.remote_request_24mm(
-                    transport._CommandClient(), "TESTVIN24", "add-runtime"
+                    CommandClient(), "TESTVIN24", "add-runtime"
                 )
 
     async def test_partial_read_data_survives_an_error_on_another_field(self):
@@ -148,7 +149,7 @@ class RemoteRuntimeTests(unittest.IsolatedAsyncioTestCase):
             ],
         }
         with (
-            patch.object(transport._Response, "text", AsyncMock(return_value=json.dumps(payload))),
+            patch.object(Response, "text", AsyncMock(return_value=json.dumps(payload))),
             patch.object(
                 transport.client_module.aiohttp,
                 "ClientSession",
