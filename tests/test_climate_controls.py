@@ -209,6 +209,14 @@ class TestClimateControls:
             await controls.set_value("Climate Temperature", 22.3)
         controls.cloud.update_climate_settings.assert_not_awaited()
 
+    @pytest.mark.parametrize("units", [METRIC_SYSTEM, US_CUSTOMARY_SYSTEM])
+    async def test_nan_temperature_is_rejected_in_either_unit(self, hass, controls, units):
+        hass.config.units = units
+        await controls.push()
+        with pytest.raises(ServiceValidationError, match="must be a finite number"):
+            await controls.set_value("Climate Temperature", float("nan"))
+        controls.cloud.update_climate_settings.assert_not_awaited()
+
     async def test_airflow_change_preserves_seats_defrosters_and_unknown_settings(self, controls):
         cloud = controls.cloud
         await controls.select_option("Climate Airflow", "Feet")

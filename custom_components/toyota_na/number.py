@@ -91,7 +91,7 @@ class ToyotaClimateTemperature(ToyotaClimateNumber):
         }.get(unit)
 
     async def async_set_native_value(self, value):
-        if self.unit_of_measurement != self.native_unit_of_measurement:
+        if math.isfinite(value) and self.unit_of_measurement != self.native_unit_of_measurement:
             # A converted temperature rarely lands on one of the vehicle's steps.
             minimum, step = self.native_min_value, self.native_step
             value = minimum + round((value - minimum) / step) * step
