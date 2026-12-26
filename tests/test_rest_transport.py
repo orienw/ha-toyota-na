@@ -34,13 +34,13 @@ class RequestTimeoutTests(unittest.IsolatedAsyncioTestCase):
 
         async def stall(request):
             calls.append(request.method)
-            await asyncio.sleep(0.1)
+            await asyncio.sleep(1)
             return web.json_response({})
 
         app = web.Application()
         app.router.add_post("/command", stall)
         async with TestServer(app) as server:
-            with patch.object(session_module, "HTTP_TIMEOUT", aiohttp.ClientTimeout(total=0.02)):
+            with patch.object(session_module, "HTTP_TIMEOUT", aiohttp.ClientTimeout(total=0.5)):
                 with self.assertRaises(TimeoutError):
                     await client_module.ToyotaOneClient.api_request(
                         Client(), "POST", str(server.make_url("/command")), json={}
