@@ -4,6 +4,7 @@ import asyncio
 import json
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import aiohttp
 import payloads
@@ -319,9 +320,11 @@ async def test_removal_requires_a_complete_list_without_the_vehicle(records):
     cloud = ToyotaCloud([])
     cloud.vehicles = records
     runtime = ToyotaRuntimeData(cloud.make_client(), None, None, datetime.now(UTC))
-    entry = SimpleNamespace(state=config_entries.ConfigEntryState.LOADED, runtime_data=runtime)
+    entry = SimpleNamespace(
+        entry_id="test", state=config_entries.ConfigEntryState.LOADED, runtime_data=runtime
+    )
     device = SimpleNamespace(identifiers={(DOMAIN, "TESTVIN")})
-    allowed = await async_remove_config_entry_device(None, entry, device)
+    allowed = await async_remove_config_entry_device(Mock(), entry, device)
     assert allowed == all(record == {"vin": "OTHER"} for record in records)
 
 

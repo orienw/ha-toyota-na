@@ -520,6 +520,8 @@ async def async_remove_config_entry_device(
         vin = vehicle_vin(vehicle)
         if vin is None or (DOMAIN, vin) in device_entry.identifiers:
             return False
+    # Entity discovery remembers this vehicle until a reload, so it could not come back.
+    hass.config_entries.async_schedule_reload(config_entry.entry_id)
     return True
 
 

@@ -1,6 +1,7 @@
 """Allow removing vehicles only after a successful account lookup."""
 
 import pytest
+from common import FakeVehicle, entity_id
 from homeassistant.const import MAJOR_VERSION, MINOR_VERSION
 from homeassistant.helpers import device_registry as dr
 from homeassistant.setup import async_setup_component
@@ -65,6 +66,28 @@ async def test_removal_checks_the_account_including_unsupported_vehicles(
     else:
         assert response["error"]["message"] == REJECTED
         assert dr.async_get(hass).async_get(device.id) is not None
+
+
+async def test_a_removed_vehicle_gets_its_entities_back_when_it_returns(hass, removal):
+    account, _, remove = removal
+    vehicle = FakeVehicle(set(), vin="SOLDVIN")
+    vehicle.remote_display = 7
+
+    async def poll(vehicles):
+        account.get_vehicles.return_value = vehicles
+        await account.entry.runtime_data.coordinator.async_refresh()
+        await hass.async_block_till_done()
+
+    await poll([vehicle])
+    assert entity_id(hass, "sensor", "SOLDVIN.Remote Access")
+    await poll([])
+    account.client.get_user_vehicle_list.return_value = []
+    assert (await remove())["success"]
+    await hass.async_block_till_done()
+    assert entity_id(hass, "sensor", "SOLDVIN.Remote Access") is None
+
+    await poll([vehicle])
+    assert entity_id(hass, "sensor", "SOLDVIN.Remote Access")
 
 
 async def test_failed_lookup_does_not_authorize_removal(hass, removal, subtests):
