@@ -345,7 +345,9 @@ class TestClimateControls:
         session = MagicMock()
         session.__aenter__.return_value = session
         session.request.return_value = response
-        client = types.SimpleNamespace(_auth_headers=AsyncMock(return_value={}))
+        client = types.SimpleNamespace(
+            _auth_headers=AsyncMock(return_value={}), _refreshed_vehicle_requests=set()
+        )
 
         async def request(*args):
             return await client_module.ToyotaOneClient.api_request(

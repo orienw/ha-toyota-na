@@ -384,6 +384,15 @@ async def test_rest_refusals_refresh_once_per_vehicle_and_endpoint(hass, toyota)
     assert not reauth_started(hass)
 
 
+async def test_refused_notification_history_refreshes_once(hass, toyota):
+    cloud, entry = await toyota([REST_GAS])
+    cloud.refused_requests.add(("GET", "/oneapi/v2/notification/history", None))
+    for _ in range(3):
+        await poll(hass, entry)
+        assert entry.runtime_data.coordinator.last_update_success
+        assert cloud.refreshes == 1
+
+
 @pytest.mark.parametrize("transport", ["REST", "GraphQL"])
 async def test_refused_writes_wait_for_user_retries_and_recover_after_success(toyota, transport):
     cloud, entry = await toyota([APPSYNC_EV])

@@ -101,11 +101,11 @@ class ToyotaOneClient:
         self.auth = auth or ToyotaOneAuth(session=session)
         # Reads enter after the retry is refused. A write tries the refreshed token
         # only on the next explicit request, which clears the entry if it succeeds.
-        self._refreshed_vehicle_requests: set[tuple[str, str, str]] = set()
+        self._refreshed_vehicle_requests: set[tuple[str, str | None, str]] = set()
 
     async def _retry_rejected_token(
         self,
-        key: tuple[str, str, str] | None,
+        key: tuple[str, str | None, str] | None,
         token: str,
         *,
         previously_refreshed: bool,
@@ -898,8 +898,9 @@ class ToyotaOneClient:
         url = urljoin(API_GATEWAY, endpoint)
         vehicle_headers = header_params or {}
         vin = vehicle_headers.get("VIN") or vehicle_headers.get("vin")
-        auth_key = (method.upper(), vin, url.partition("?")[0]) if vin else None
-        previously_refreshed = auth_key is not None and auth_key in self._refreshed_vehicle_requests
+        # The notification history names no vehicle, but Toyota can refuse it alone too.
+        auth_key = (method.upper(), vin, url.partition("?")[0])
+        previously_refreshed = auth_key in self._refreshed_vehicle_requests
         auth_retried = False
 
         async with request_session(getattr(self, "_session", None)) as (session, shared):
@@ -963,8 +964,7 @@ class ToyotaOneClient:
                             raise
                     try:
                         resp_json = await resp.json()
-                        if auth_key:
-                            self._refreshed_vehicle_requests.discard(auth_key)
+                        self._refreshed_vehicle_requests.discard(auth_key)
                         if isinstance(resp_json, dict) and "payload" in resp_json and not envelope:
                             return resp_json["payload"]
                         return resp_json
