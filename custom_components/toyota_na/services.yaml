@@ -1,8 +1,8 @@
 engine_start:
   name: Remote start
   description: Start the engine or climate system remotely.
-  fields:
-    vehicle:
+  fields: &vehicle_only
+    vehicle: &vehicle
       required: true
       selector:
         device:
@@ -10,203 +10,99 @@ engine_start:
 charge_start:
   name: Charge now
   description: Start charging a plugged-in vehicle that reports charging is available.
-  fields:
-    vehicle:
-      required: true
-      selector:
-        device:
-          integration: toyota_na
+  fields: *vehicle_only
 charge_resume:
   name: Resume charging
   description: Resume charging when the vehicle reports that charging can be resumed.
-  fields:
-    vehicle:
-      required: true
-      selector:
-        device:
-          integration: toyota_na
+  fields: *vehicle_only
 charge_stop:
   name: Stop charging
   description: Stop charging when the vehicle reports support for stopping its current charge.
-  fields:
-    vehicle:
-      required: true
-      selector:
-        device:
-          integration: toyota_na
+  fields: *vehicle_only
 engine_stop:
   name: Remote stop
   description: Stop the remotely started engine or climate system.
-  fields:
-    vehicle:
-      required: true
-      selector:
-        device:
-          integration: toyota_na
+  fields: *vehicle_only
 hazards_on:
   name: Turn on hazard lights
   description: Turn on the vehicle's hazard lights.
-  fields:
-    vehicle:
-      required: true
-      selector:
-        device:
-          integration: toyota_na
+  fields: *vehicle_only
 hazards_off:
   name: Turn off hazard lights
   description: Turn off the vehicle's hazard lights.
-  fields:
-    vehicle:
-      required: true
-      selector:
-        device:
-          integration: toyota_na
+  fields: *vehicle_only
 find_vehicle:
   name: Find vehicle
   description: Ask a supported vehicle to identify its location.
-  fields:
-    vehicle:
-      required: true
-      selector:
-        device:
-          integration: toyota_na
+  fields: *vehicle_only
 door_lock:
   name: Lock doors
   description: Lock the vehicle's doors.
-  fields:
-    vehicle:
-      required: true
-      selector:
-        device:
-          integration: toyota_na
+  fields: *vehicle_only
 door_unlock:
   name: Unlock doors
   description: Unlock the vehicle's doors.
-  fields:
-    vehicle:
-      required: true
-      selector:
-        device:
-          integration: toyota_na
+  fields: *vehicle_only
 refresh:
   name: Refresh status
   description: Ask the vehicle to send its latest status to Toyota.
-  fields:
-    vehicle:
-      required: true
-      selector:
-        device:
-          integration: toyota_na
+  fields: *vehicle_only
 
 sound_horn:
   name: Sound horn
   description: Sound the vehicle's horn.
-  fields:
-    vehicle:
-      required: true
-      selector:
-        device:
-          integration: toyota_na
+  fields: *vehicle_only
 
 headlights_on:
   name: Turn on headlights
   description: Turn on the vehicle's headlights.
-  fields:
-    vehicle:
-      required: true
-      selector:
-        device:
-          integration: toyota_na
+  fields: *vehicle_only
 
 sound_buzzer:
   name: Sound buzzer
   description: Sound the vehicle's buzzer.
-  fields:
-    vehicle:
-      required: true
-      selector:
-        device:
-          integration: toyota_na
+  fields: *vehicle_only
 
 trunk_lock:
   name: Lock cargo door
   description: Lock the trunk, hatch, or tailgate when supported.
-  fields:
-    vehicle:
-      required: true
-      selector:
-        device:
-          integration: toyota_na
+  fields: *vehicle_only
 
 trunk_unlock:
   name: Unlock cargo door
   description: Unlock the trunk, hatch, or tailgate when supported.
-  fields:
-    vehicle:
-      required: true
-      selector:
-        device:
-          integration: toyota_na
+  fields: *vehicle_only
 
 windows_open:
   name: Open windows
   description: Open the vehicle's power windows when supported.
-  fields:
-    vehicle:
-      required: true
-      selector:
-        device:
-          integration: toyota_na
+  fields: *vehicle_only
 
 windows_close:
   name: Close windows
   description: Close the vehicle's power windows when supported.
-  fields:
-    vehicle:
-      required: true
-      selector:
-        device:
-          integration: toyota_na
+  fields: *vehicle_only
 
 moonroof_close:
   name: Close sunroof
   description: Close the vehicle's sunroof when supported.
-  fields:
-    vehicle:
-      required: true
-      selector:
-        device:
-          integration: toyota_na
+  fields: *vehicle_only
 
 power_supply_stop:
   name: Stop power supply
   description: Stop external power supply on a supported vehicle.
-  fields:
-    vehicle:
-      required: true
-      selector:
-        device:
-          integration: toyota_na
+  fields: *vehicle_only
 
 extend_runtime:
   name: Extend remote runtime
   description: Extend an active remote-start session when the vehicle reports it can be extended.
-  fields:
-    vehicle:
-      required: true
-      selector:
-        device:
-          integration: toyota_na
+  fields: *vehicle_only
 
 set_charge_schedule:
   name: Set charge schedule
   description: Create or update a multi-day charge schedule. Times use the vehicle's local time.
   fields:
-    vehicle:
-      required: true
-      selector:
-        device:
-          integration: toyota_na
+    vehicle: *vehicle
     schedule_id:
       description: ID from Charge Schedules. Omit to create a new schedule.
       selector:
@@ -244,11 +140,7 @@ delete_charge_schedule:
   name: Delete charge schedule
   description: Remove a multi-day charge schedule from the vehicle.
   fields:
-    vehicle:
-      required: true
-      selector:
-        device:
-          integration: toyota_na
+    vehicle: *vehicle
     schedule_id:
       description: ID from Charge Schedules.
       required: true
@@ -262,11 +154,7 @@ set_climate_schedule:
   name: Set climate schedule
   description: Create or update a preconditioning schedule. Dates and times use Home Assistant's timezone.
   fields:
-    vehicle:
-      required: true
-      selector:
-        device:
-          integration: toyota_na
+    vehicle: *vehicle
     schedule_id:
       description: ID from Climate Schedules. Omit to create a new schedule.
       selector:
@@ -310,11 +198,7 @@ delete_climate_schedule:
   name: Delete climate schedule
   description: Remove a saved preconditioning schedule.
   fields:
-    vehicle:
-      required: true
-      selector:
-        device:
-          integration: toyota_na
+    vehicle: *vehicle
     schedule_id:
       description: ID from Climate Schedules.
       required: true
