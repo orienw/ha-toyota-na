@@ -78,7 +78,7 @@ _SET_CHARGE_SCHEDULE_SCHEMA = vol.Schema(
     },
     extra=vol.PREVENT_EXTRA,
 )
-_DELETE_CHARGE_SCHEDULE_SCHEMA = vol.Schema(
+_DELETE_SCHEDULE_SCHEMA = vol.Schema(
     {
         vol.Optional("vehicle"): str,
         vol.Optional("schedule_id"): vol.Any(None, int, float, str),
@@ -97,19 +97,12 @@ _SET_CLIMATE_SCHEDULE_SCHEMA = vol.Schema(
     },
     extra=vol.PREVENT_EXTRA,
 )
-_DELETE_CLIMATE_SCHEDULE_SCHEMA = vol.Schema(
-    {
-        vol.Optional("vehicle"): str,
-        vol.Optional("schedule_id"): vol.Any(None, int, float, str),
-    },
-    extra=vol.PREVENT_EXTRA,
-)
 _SERVICE_SCHEMAS = {
     **dict.fromkeys(COMMAND_MAP, _VEHICLE_SERVICE_SCHEMA),
     "set_charge_schedule": _SET_CHARGE_SCHEDULE_SCHEMA,
-    "delete_charge_schedule": _DELETE_CHARGE_SCHEDULE_SCHEMA,
+    "delete_charge_schedule": _DELETE_SCHEDULE_SCHEMA,
     "set_climate_schedule": _SET_CLIMATE_SCHEDULE_SCHEMA,
-    "delete_climate_schedule": _DELETE_CLIMATE_SCHEDULE_SCHEMA,
+    "delete_climate_schedule": _DELETE_SCHEDULE_SCHEMA,
 }
 
 
@@ -288,6 +281,15 @@ class ToyotaCoordinator(DataUpdateCoordinator[list[ToyotaVehicle]]):
         return vehicles
 
 
+def _schedule_changes(service_call: ServiceCall, renamed: dict[str, str]) -> dict[str, Any]:
+    """Return an action's schedule fields, renamed to what the vehicle methods take."""
+    return {
+        renamed.get(key, key): value
+        for key, value in service_call.data.items()
+        if key not in ("vehicle", "schedule_id")
+    }
+
+
 async def async_setup(hass: HomeAssistant, _processed_config) -> bool:
     @service.verify_domain_control(DOMAIN)
     async def async_service_handle(service_call: ServiceCall) -> None:
@@ -327,39 +329,20 @@ async def async_setup(hass: HomeAssistant, _processed_config) -> bool:
 
         vehicle = next(item for item in coordinator.data if item.vin == vin)
         if remote_action in ("set_climate_schedule", "delete_climate_schedule"):
-            fields = {
-                "enabled": "enabled",
-                "start_time": "time",
-                "date": "date",
-                "days": "days",
-                "temperature": "temperature",
-            }
-            changes = {
-                field: service_call.data[key]
-                for key, field in fields.items()
-                if key in service_call.data
-            }
             with translate_service_errors(coordinator):
                 await vehicle.update_climate_schedule(
                     service_call.data.get("schedule_id"),
                     zone=dt_util.get_default_time_zone(),
                     delete=remote_action == "delete_climate_schedule",
-                    **changes,
+                    **_schedule_changes(service_call, {"start_time": "time"}),
                 )
             coordinator.async_update_listeners()
             return
         if remote_action in ("set_charge_schedule", "delete_charge_schedule"):
-            fields = {
-                "enabled": "enabled",
-                "start_time": "startTime",
-                "end_time": "endTime",
-                "days": "daysOfTheWeek",
-            }
-            changes = {
-                field: service_call.data[key]
-                for key, field in fields.items()
-                if key in service_call.data
-            }
+            changes = _schedule_changes(
+                service_call,
+                {"start_time": "startTime", "end_time": "endTime", "days": "daysOfTheWeek"},
+            )
             with translate_service_errors(coordinator):
                 await vehicle.update_charge_schedule(
                     service_call.data.get("schedule_id"),
