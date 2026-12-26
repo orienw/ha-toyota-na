@@ -449,7 +449,7 @@ async def test_sign_in_failure_during_an_action_stops_live_updates(hass, toyota)
             {"entity_id": entity_id(hass, "lock", f"{APPSYNC_EV['vin']}.")},
             blocking=True,
         )
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
 
     assert reauth_started(hass)
     assert odometer(hass, APPSYNC_EV) == "unavailable"

@@ -154,24 +154,14 @@ class ToyotaCoordinator(DataUpdateCoordinator[list[ToyotaVehicle]]):
         )
         self.client = client
         self.ws_handler: ToyotaWebSocketHandler | None = None
-        self.background_tasks: set[asyncio.Task[Any]] = set()
         self._vehicles_by_vin: dict[str, ToyotaVehicle] = {}
         self._unsupported_vins: set[str] = set()
         # Stays set until the entry reloads, so a later poll's error can't undo reauth.
         self.reauth_required = False
 
-    def schedule_background_task(self, coro) -> asyncio.Task[Any]:
-        """Run a follow-up task and evict it on completion so unload only cancels live ones."""
-        task = self.hass.async_create_task(coro)
-        self.background_tasks.add(task)
-        task.add_done_callback(self.background_tasks.discard)
-        return task
-
-    @callback
-    def cancel_background_tasks(self) -> None:
-        """Cancel all in-flight follow-up tasks owned by this entry."""
-        for task in list(self.background_tasks):
-            task.cancel()
+    def schedule_background_task(self, coro) -> None:
+        """Run a follow-up task that unload cancels and startup doesn't wait for."""
+        self.config_entry.async_create_background_task(self.hass, coro, f"{DOMAIN} follow-up")
 
     async def async_refresh_vehicle(self, vehicle: ToyotaVehicle) -> None:
         """Request a manual wake and follow just this vehicle's status."""
@@ -453,7 +443,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ToyotaConfigEntry) -> bo
     # Notifications Toyota dates before setup are history, not new events.
     started = datetime.now(UTC)
     coordinator = ToyotaCoordinator(hass, entry, client)
-    entry.async_on_unload(coordinator.cancel_background_tasks)
     ws_handler: ToyotaWebSocketHandler | None = None
     try:
         try:
@@ -490,7 +479,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ToyotaConfigEntry) -> bo
     except Exception:
         # Retrying with a token Toyota is already replacing would end the session.
         await client.auth.stop_refreshes()
-        coordinator.cancel_background_tasks()
         if ws_handler is not None:
             try:
                 await ws_handler.stop()

@@ -73,7 +73,7 @@ async def test_engine_button_polls_until_started_without_account_polls_or_wakes(
     refreshes = account.get_vehicles.await_count
     with patch.object(command_refresh, "ENGINE_STATUS_INTERVAL", 0):
         await press(hass, "Remote Start")
-        await hass.async_block_till_done()
+        await hass.async_block_till_done(wait_background_tasks=True)
     client.remote_request_21mm.assert_awaited_once()
     assert client.get_engine_status_21mm.await_count == 2
     running = entity_id(hass, "binary_sensor", "TESTVIN.Remote Start")
@@ -109,7 +109,7 @@ async def test_stop_followup_is_limited_even_if_status_never_changes(
     device_id = er.async_get(hass).async_get(button).device_id
     with patch.object(command_refresh, "ENGINE_STATUS_INTERVAL", 0):
         await hass.services.async_call(DOMAIN, "engine_stop", {"vehicle": device_id}, blocking=True)
-        await hass.async_block_till_done()
+        await hass.async_block_till_done(wait_background_tasks=True)
     assert read.await_count == count
     assert account.get_vehicles.await_count == refreshes
 
@@ -148,7 +148,7 @@ async def test_followup_does_not_treat_cached_engine_state_as_confirmation(hass,
     await setup_vehicles([vehicle])
     with patch.object(command_refresh, "ENGINE_STATUS_INTERVAL", 0):
         await press(hass, "Remote Start")
-        await hass.async_block_till_done()
+        await hass.async_block_till_done(wait_background_tasks=True)
     assert client.get_engine_status_21mm.await_count == 4
 
 
@@ -203,7 +203,7 @@ async def test_stalled_engine_read_is_cancelled_at_the_followup_deadline(hass, s
         patch.object(command_refresh, "ENGINE_STATUS_TIMEOUT", 0.02),
     ):
         await press(hass, "Remote Stop")
-        await hass.async_block_till_done()
+        await hass.async_block_till_done(wait_background_tasks=True)
     assert cancelled.is_set()
     vehicle.poll_engine_status.assert_awaited_once()
 
@@ -256,7 +256,7 @@ async def test_refresh_waits_for_a_new_status_only_on_the_selected_car(
     else:
         device = er.async_get(hass).async_get(refresh).device_id
         await hass.services.async_call(DOMAIN, "refresh", {"vehicle": device}, blocking=True)
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
 
     assert hass.states.get(door).state == "on"
     assert hass.states.get(entity_id(hass, "sensor", f"{vin}.Odometer")).state == "12346"

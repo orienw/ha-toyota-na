@@ -265,9 +265,9 @@ async def set_up(hass: HomeAssistant, entry: MockConfigEntry, caplog) -> None:
 
 async def settle(hass: HomeAssistant) -> None:
     """Run pending work, then any refresh the coordinator's 10 s cooldown deferred."""
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
     async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=11))
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
 
 
 def entity_id(hass: HomeAssistant, platform: str, unique_id: str) -> str | None:

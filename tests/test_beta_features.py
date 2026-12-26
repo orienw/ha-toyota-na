@@ -251,7 +251,7 @@ async def test_21mm_zero_status_locked_values_reach_lock_controls(hass, setup_ve
             await hass.services.async_call(
                 "lock", "unlock" if expected else "lock", {"entity_id": lock}, blocking=True
             )
-            await hass.async_block_till_done()
+            await hass.async_block_till_done(wait_background_tasks=True)
             client.remote_request_21mm.assert_awaited_with(
                 vehicle.vin,
                 "door-unlock" if expected else "door-lock",

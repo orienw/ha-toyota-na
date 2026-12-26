@@ -103,6 +103,23 @@ async def test_startup_retries_when_toyota_stops_answering(hass):
         assert await hass.config_entries.async_unload(entry.entry_id)
 
 
+async def test_startup_does_not_wait_for_the_poll_after_a_wake(hass):
+    entry = account_entry(options={CONF_WAKE_INTERVAL: 7200})
+    entry.add_to_hass(hass)
+    with (
+        patch("custom_components.toyota_na.ToyotaOneClient", FakeClient),
+        patch("custom_components.toyota_na.ToyotaWebSocketHandler", FakeWebSocket),
+        patch("custom_components.toyota_na.COMMAND_REFRESH_DELAY", 3600),
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        async with asyncio.timeout(1):
+            await hass.async_block_till_done()
+        client = entry.runtime_data.client
+        client.graphql_refresh_status.assert_awaited_once()
+        client.get_user_vehicle_list.assert_awaited_once()
+        assert await hass.config_entries.async_unload(entry.entry_id)
+
+
 def test_startup_limit_leaves_room_for_two_token_refreshes():
     assert 2 * HTTP_TIMEOUT.total + FIRST_REFRESH_TIMEOUT < SLOW_SETUP_MAX_WAIT
 

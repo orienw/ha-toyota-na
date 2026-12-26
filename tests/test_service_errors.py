@@ -125,7 +125,7 @@ async def test_named_actions_still_run_after_a_failed_poll(hass, commands):
 
     await hass.services.async_call(DOMAIN, "door_lock", {"vehicle": device_id}, blocking=True)
     await hass.services.async_call(DOMAIN, "refresh", {"vehicle": device_id}, blocking=True)
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
 
     assert vehicle.sent == [RemoteRequestCommand.DoorLock]
     assert vehicle.refresh_requests == 1

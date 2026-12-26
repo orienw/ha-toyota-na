@@ -71,7 +71,7 @@ async def test_delayed_status_updates_the_lock_without_account_reads_or_wakes(
         else {"vehicle": er.async_get(hass).async_get(lock_id).device_id},
         blocking=True,
     )
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
 
     assert hass.states.get(lock_id).state == ("locked" if locked else "unlocked")
     assert read.await_count == 2
@@ -310,7 +310,7 @@ async def test_completed_followup_tasks_are_evicted_without_growing_unload_callb
 
     for _ in range(3):
         await hass.services.async_call(DOMAIN, "door_lock", {"vehicle": device_id}, blocking=True)
-        await hass.async_block_till_done()
+        await hass.async_block_till_done(wait_background_tasks=True)
 
-    assert account.coordinator.background_tasks == set()
+    assert not account.entry._background_tasks
     assert len(account.entry._on_unload) == unload_callbacks
