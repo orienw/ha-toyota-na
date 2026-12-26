@@ -891,7 +891,6 @@ class ToyotaVehicle:
                 except AuthError:
                     raise
                 except Exception as e:
-                    errors.append(e)
                     _LOGGER.debug("GraphQL pre-wake failed: %s", e)
 
                 try:
@@ -903,40 +902,30 @@ class ToyotaVehicle:
                 except AuthError:
                     raise
                 except Exception as e:
-                    errors.append(e)
                     _LOGGER.debug("GraphQL confirm subscription failed: %s", e)
 
-                try:
+            try:
+                if kind == "graphql":
                     await self._client.graphql_refresh_status(self._vin, self._region)
-                    refreshed = True
-                except AuthError:
-                    raise
-                except Exception as e:
-                    errors.append(e)
-                    _LOGGER.debug("GraphQL refresh status failed: %s", e)
-            else:
-                try:
-                    if kind == "legacy":
-                        await self._client.send_refresh_request_17cy(self._vin, self._region)
-                    elif kind == "route_21mm":
-                        await self._client.send_refresh_request_21mm(self._vin, self._region)
-                    elif kind == "route":
-                        await self._client.send_refresh_request_route(
-                            self.vin, self.api_generation, self.region, self.brand
-                        )
-                    else:
-                        await self._client.send_refresh_request_17cyplus(self._vin, self._region)
-                    refreshed = True
-                except AuthError:
-                    raise
-                except Exception as e:
-                    errors.append(e)
-                    _LOGGER.debug("REST refresh request failed: %s", e)
+                elif kind == "legacy":
+                    await self._client.send_refresh_request_17cy(self._vin, self._region)
+                elif kind == "route_21mm":
+                    await self._client.send_refresh_request_21mm(self._vin, self._region)
+                elif kind == "route":
+                    await self._client.send_refresh_request_route(
+                        self.vin, self.api_generation, self.region, self.brand
+                    )
+                else:
+                    await self._client.send_refresh_request_17cyplus(self._vin, self._region)
+                refreshed = True
+            except AuthError:
+                raise
+            except Exception as e:
+                errors.append(e)
+                _LOGGER.debug("%s refresh request failed: %s", kind, e)
 
         if not refreshed:
-            if errors:
-                raise errors[-1]
-            raise RuntimeError(f"No refresh transport is available for {self.api_generation}.")
+            raise errors[-1]
 
         try:
             if self.electric and not self.uses_appsync:
