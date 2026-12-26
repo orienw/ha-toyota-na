@@ -22,7 +22,7 @@ from homeassistant.util import dt as dt_util
 from homeassistant.util.unit_conversion import PressureConverter
 
 from . import ToyotaCoordinator
-from .base_entity import ToyotaNABaseEntity
+from .base_entity import ToyotaNABaseEntity, vehicle_entity_unique_id
 from .climate_schedule_helpers import local_climate_schedule
 from .const import DOMAIN, HEALTH_SENSORS, REMOTE_ACCESS_STATES, SENSORS
 from .entity_discovery import setup_entity_discovery
@@ -90,6 +90,17 @@ async def async_setup_entry(
         ):
             registry.async_remove(entry.entity_id)
 
+    def remove_stale_gasoline_ranges():
+        # Older versions created this sensor on battery EVs. A car can return after setup.
+        for vehicle in coordinator.data or []:
+            if not vehicle.electric or vehicle.plug_in_hybrid:
+                continue
+            unique_id = vehicle_entity_unique_id(vehicle.vin, "Gasoline Range")
+            entity_id = registry.async_get_entity_id("sensor", DOMAIN, unique_id)
+            if entity_id and registry.entities[entity_id].config_entry_id == config_entry.entry_id:
+                registry.async_remove(entity_id)
+                yield unique_id
+
     def discover_sensors():
         for vehicle in coordinator.data or []:
             if isinstance(vehicle.climate_schedules.get("airConditioningReservation"), list):
@@ -125,7 +136,13 @@ async def async_setup_entry(
                     translation_key=config.get("translation_key"),
                 )
 
-    setup_entity_discovery(config_entry, coordinator, async_add_devices, discover_sensors)
+    setup_entity_discovery(
+        config_entry,
+        coordinator,
+        async_add_devices,
+        discover_sensors,
+        remove_stale_entities=remove_stale_gasoline_ranges,
+    )
 
 
 class ToyotaClimateSchedulesSensor(ToyotaNABaseEntity, SensorEntity):

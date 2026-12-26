@@ -5,7 +5,8 @@ from copy import deepcopy
 from datetime import UTC, datetime
 
 import pytest
-from common import entity_id, make_17cy_vehicle, make_24mm_vehicle, make_vehicle
+from common import FakeVehicle, entity_id, make_17cy_vehicle, make_24mm_vehicle, make_vehicle, poll
+from ha_helpers import MockConfigEntry
 from homeassistant.components.sensor import SensorDeviceClass
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util.unit_system import METRIC_SYSTEM, US_CUSTOMARY_SYSTEM
@@ -243,6 +244,43 @@ async def test_battery_electric_vehicle_has_no_gasoline_range(hass, setup_vehicl
     await setup_vehicles([vehicle])
     assert entity_id(hass, "sensor", "TESTVIN.EV Range")
     assert entity_id(hass, "sensor", "TESTVIN.Gasoline Range") is None
+
+
+async def test_upgrade_removes_gasoline_range_only_for_known_battery_evs(hass, setup_vehicles):
+    electric = FakeVehicle(set())
+    electric.electric = True
+    hybrid = make_24mm_vehicle()
+    account = await setup_vehicles([electric, hybrid])
+    registry = er.async_get(hass)
+
+    # These sensors were registered before the upgrade. Neither car has sent a range yet.
+    def register(vin, entry=account.entry):
+        return registry.async_get_or_create(
+            "sensor", DOMAIN, f"{vin}.Gasoline Range", config_entry=entry
+        ).entity_id
+
+    stale = register(electric.vin)
+    retained = register(hybrid.vin)
+    absent = register("OTHERVIN")
+    other = MockConfigEntry(domain=DOMAIN)
+    other.add_to_hass(hass)
+    foreign = register("SHAREDVIN", other)
+    assert await hass.config_entries.async_reload(account.entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert registry.async_get(stale) is None
+    assert registry.async_get(retained) is not None
+    assert registry.async_get(absent) is not None
+
+    # Toyota can omit a vehicle from the first poll.
+    returning = FakeVehicle(set(), vin="OTHERVIN")
+    shared = FakeVehicle(set(), vin="SHAREDVIN")
+    returning.electric = shared.electric = True
+    account.get_vehicles.return_value = [electric, hybrid, returning, shared]
+    await poll(hass, account.entry)
+    assert registry.async_get(absent) is None
+    assert registry.async_get(retained) is not None
+    assert registry.async_get(foreign) is not None
 
 
 async def test_removed_ev_travelable_distance_sensor_leaves_the_registry(hass, setup_vehicles):

@@ -98,6 +98,7 @@ class FakeVehicle:
     supports_climate_settings = False
     supports_climate_schedules = False
     supports_charge_schedules = False
+    plug_in_hybrid = False
 
     _feature_flags = None
     uses_appsync = True
