@@ -1,9 +1,11 @@
 """Sanitized end-to-end coverage across all supported vehicle generations."""
 
 import types
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock
 
 import pytest
+from common import account_entry
+from homeassistant.config_entries import ConfigEntryState
 
 from custom_components.toyota_na.diagnostics import async_get_config_entry_diagnostics
 from custom_components.toyota_na.vehicle import (
@@ -196,17 +198,28 @@ async def test_all_seven_supported_generations_discover_poll_command_and_refresh
     assert client.send_refresh_request_route.await_count == 2
 
 
-async def test_diagnostics_covers_all_seven_generations(hass, setup_vehicles):
-    account = await setup_vehicles([])
-    with patch.object(account.entry.runtime_data, "client", _make_multi_gen_client()):
-        report = await async_get_config_entry_diagnostics(hass, account.entry)
+async def test_diagnostics_covers_all_seven_generations():
+    client = _make_multi_gen_client()
+    distances = {car["vin"]: index for index, car in enumerate(GENERATION_VEHICLES)}
+    client.get_telemetry.side_effect = lambda vin, *_: {"odometer": distances[vin]}
+    entry = account_entry(state=ConfigEntryState.LOADED)
+    entry.runtime_data = types.SimpleNamespace(client=client)
+    report = await async_get_config_entry_diagnostics(None, entry)
 
-    assert len(report["vehicle_list"]["data"]) == 7
-    assert all(status is not None for status in report["vehicle_status"]["data"])
-    assert all(telemetry is not None for telemetry in report["telemetry"]["data"])
-    assert sum(engine is not None for engine in report["engine_status"]["data"]) == 5
-    for vehicle in GENERATION_VEHICLES:
-        assert vehicle["vin"] not in str(report)
+    for car, listed, status, telemetry, engine in zip(
+        GENERATION_VEHICLES,
+        report["vehicle_list"]["data"],
+        report["vehicle_status"]["data"],
+        report["telemetry"]["data"],
+        report["engine_status"]["data"],
+        strict=True,
+    ):
+        appsync = car["generation"] in ("24MM", "26BEV")
+        assert listed["generation"] == car["generation"]
+        assert car["vin"] not in str(report)
+        assert status == (GRAPHQL_STATUS if appsync else REST_STATUS)
+        assert telemetry == {"odometer": distances[car["vin"]]}
+        assert engine == (None if appsync else {"status": "OFF"})
 
 
 @pytest.mark.parametrize(

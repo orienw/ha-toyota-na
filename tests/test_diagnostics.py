@@ -1,43 +1,44 @@
 """Ensure diagnostic payloads use exact account identifier redaction keys."""
 
 import json
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import aiohttp
 import payloads
 import pytest
-from common import FakeVehicle
+from common import FakeClient, FakeVehicle, account_entry
 from ha_helpers import get_diagnostics_for_config_entry
 from homeassistant.components.diagnostics import REDACTED
+from homeassistant.config_entries import ConfigEntryState
+
+from custom_components.toyota_na.diagnostics import async_get_config_entry_diagnostics
+from custom_components.toyota_na.wake_policy import CONF_WAKE_INTERVAL
 
 
-@pytest.fixture
-def diagnostics(hass, hass_client, setup_vehicles):
-    """Return a function that sets up an account and downloads its diagnostics."""
-
-    async def download(vehicle_list, vehicles=(), **responses):
-        account = await setup_vehicles(list(vehicles))
-        account.client.get_user_vehicle_list.return_value = vehicle_list
-        for name, response in responses.items():
-            setattr(account.client, name, AsyncMock(return_value=response))
-        return account, await get_diagnostics_for_config_entry(hass, hass_client, account.entry)
-
-    return download
+async def diagnostics(vehicle_list, vehicles=(), **responses):
+    """Build the report directly. Download tests also exercise HA's HTTP endpoint."""
+    client = FakeClient(None)
+    client.get_user_vehicle_list.side_effect = [vehicle_list]
+    for name, response in responses.items():
+        setattr(client, name, AsyncMock(return_value=response))
+    entry = account_entry(state=ConfigEntryState.LOADED, options={CONF_WAKE_INTERVAL: 0})
+    entry.runtime_data = SimpleNamespace(client=client, coordinator=SimpleNamespace(data=vehicles))
+    return client, await async_get_config_entry_diagnostics(None, entry)
 
 
-async def test_routed_generations_keep_their_context_in_diagnostics(diagnostics):
+async def test_routed_generations_keep_their_context_in_diagnostics():
     vehicles = [
         {"vin": f"TEST{generation}", "generation": generation, "brand": "T", "region": "CA"}
         for generation in ("NG86", "GR86")
     ]
-    account, result = await diagnostics(
+    client, result = await diagnostics(
         vehicles,
         get_vehicle_status_route={"vehicleStatus": []},
         get_engine_status_route={"status": "stopped"},
         get_telemetry={},
         get_electric_status={},
     )
-    client = account.client
     assert result["vehicle_status"]["data"] == [{"vehicleStatus": []}] * 2
     assert result["engine_status"]["data"] == [{"status": "stopped"}] * 2
     for generation in ("NG86", "GR86"):
@@ -84,7 +85,7 @@ async def test_raw_vehicle_and_config_data_use_account_identifier_redaction(
     ]
 
 
-async def test_personal_and_device_details_are_redacted(diagnostics):
+async def test_personal_and_device_details_are_redacted():
     contact = {"firstName": "SampleGiven", "lastName": "SampleSurname", "phoneNumber": "555-0100"}
     private = {
         "nickName": "Test vehicle nickname",
@@ -141,7 +142,7 @@ async def test_personal_and_device_details_are_redacted(diagnostics):
         assert vehicle[key] == value
 
 
-async def test_climate_and_tire_pressure_come_from_the_last_poll(diagnostics):
+async def test_climate_and_tire_pressure_come_from_the_last_poll():
     settings = {"temperature": 22.0, "acOperations": []}
     schedules = {"airConditioningReservation": [{"reservationNo": 1, "time": "06:30"}]}
     tires = {"vin": "READ", "flTirePressure": {"value": 36, "unit": "psi"}}
@@ -149,7 +150,7 @@ async def test_climate_and_tire_pressure_come_from_the_last_poll(diagnostics):
     read.climate_settings = settings
     read.climate_schedules = schedules
     read.tire_pressure = tires
-    account, result = await diagnostics(
+    client, result = await diagnostics(
         [{"vin": vin, "generation": "21MM"} for vin in ("READ", "OTHER")],
         [read, FakeVehicle(set(), vin="OTHER")],
         get_telemetry={},
@@ -158,12 +159,12 @@ async def test_climate_and_tire_pressure_come_from_the_last_poll(diagnostics):
     assert result["climate_schedules"]["data"] == [schedules, None]
     assert result["tire_pressure"]["data"] == [{**tires, "vin": REDACTED}, None]
     # Downloading the report asks Toyota for none of them again.
-    assert "get_climate_settings" not in account.client.calls
-    assert "get_climate_schedules" not in account.client.calls
-    assert "get_tire_pressure" not in account.client.calls
+    assert "get_climate_settings" not in client.calls
+    assert "get_climate_schedules" not in client.calls
+    assert "get_tire_pressure" not in client.calls
 
 
-async def test_vehicle_health_comes_from_the_last_poll(diagnostics):
+async def test_vehicle_health_comes_from_the_last_poll():
     read = FakeVehicle(set(), vin="READ")
     read.health = {
         "report": {
@@ -199,7 +200,7 @@ async def test_vehicle_health_comes_from_the_last_poll(diagnostics):
     ]
 
 
-async def test_notification_history_keeps_only_structured_fields(diagnostics):
+async def test_notification_history_keeps_only_structured_fields():
     item = {
         "messageId": "1",
         "category": "RemoteCommand",
@@ -300,16 +301,15 @@ async def test_errors_in_vehicle_readings_keep_codes_but_not_text(
         (None, None),
     ],
 )
-async def test_unusual_error_bodies_keep_no_text(diagnostics, body, expected):
+async def test_unusual_error_bodies_keep_no_text(body, expected):
     _, result = await diagnostics([{"vin": "TESTVIN", "generation": "17CY"}], get_telemetry=body)
     assert ERROR_TEXT not in json.dumps(result)
     assert result["telemetry"]["data"] == [expected]
 
 
-def failure(error, code=None):
-    if code is not None:
-        error.response_code = code
-    return AsyncMock(side_effect=error)
+def with_code(error, code):
+    error.response_code = code
+    return error
 
 
 def forbidden(message):
@@ -325,51 +325,42 @@ def forbidden(message):
     ("lookup", "vehicle_list"),
     [
         (
-            failure(
+            with_code(
                 RuntimeError("No vehicles for JTHTESTVIN0000001 owner@example.com [ONE-VL-10002]"),
                 "ONE-VL-10002",
             ),
             {"data": None, "error": "RuntimeError [ONE-VL-10002]"},
         ),
         (
-            failure(
+            with_code(
                 forbidden("Denied for ABCDEF12-3456-7890-ABCD-EF1234567890 [APIGW-403]"),
                 "APIGW-403",
             ),
             {"data": None, "error": "ClientResponseError 403 [APIGW-403]"},
         ),
-        (failure(TimeoutError()), {"data": None, "error": "TimeoutError"}),
+        (TimeoutError(), {"data": None, "error": "TimeoutError"}),
         # Code-shaped text in Toyota's message is never exported.
         (
-            failure(forbidden("Account [ONE-ACCOUNT-12345]")),
+            forbidden("Account [ONE-ACCOUNT-12345]"),
             {"data": None, "error": "ClientResponseError 403"},
         ),
         (
-            failure(RuntimeError("Account [ACCOUNT-123456789012] [ONE-VL-10002]")),
+            RuntimeError("Account [ACCOUNT-123456789012] [ONE-VL-10002]"),
             {"data": None, "error": "RuntimeError"},
         ),
         (
-            failure(RuntimeError("Call us"), "PHONE-15555550123"),
+            with_code(RuntimeError("Call us"), "PHONE-15555550123"),
             {"data": None, "error": "RuntimeError"},
         ),
-        (AsyncMock(return_value=None), {"data": None}),
+        (None, {"data": None}),
         (
-            AsyncMock(
-                return_value={
-                    "status": {"messages": {"description": "Unavailable for owner@example.com"}}
-                }
-            ),
+            {"status": {"messages": {"description": "Unavailable for owner@example.com"}}},
             {"data": None, "unexpected": "dict"},
         ),
     ],
 )
-async def test_report_survives_a_failed_or_unusable_vehicle_list(
-    hass, hass_client, setup_vehicles, lookup, vehicle_list
-):
-    account = await setup_vehicles([])
-    account.client.get_user_vehicle_list = lookup
-
-    result = await get_diagnostics_for_config_entry(hass, hass_client, account.entry)
+async def test_report_survives_a_failed_or_unusable_vehicle_list(lookup, vehicle_list):
+    _, result = await diagnostics(lookup)
 
     assert result["vehicle_list"] == vehicle_list
     assert result["vehicle_status"]["data"] == []
@@ -416,9 +407,9 @@ async def test_report_without_a_client_keeps_config_redacted(
     account.client.get_user_vehicle_list.assert_not_awaited()
 
 
-async def test_vehicle_entries_without_a_vin_are_skipped(diagnostics):
+async def test_vehicle_entries_without_a_vin_are_skipped():
     vehicles = ["unexpected", {"generation": "21MM"}, {"vin": " BAD "}, {"vin": "TESTVIN"}]
-    account, result = await diagnostics(vehicles, get_telemetry={}, get_electric_status={})
+    client, result = await diagnostics(vehicles, get_telemetry={}, get_electric_status={})
     assert result["vehicle_list"]["data"] == [
         "unexpected",
         {"generation": "21MM"},
@@ -428,12 +419,12 @@ async def test_vehicle_entries_without_a_vin_are_skipped(diagnostics):
     assert vehicles[2]["vin"] == " BAD "
     # Toyota is asked by generation, so a vehicle listed without one is not read.
     assert result["telemetry"]["data"] == [None]
-    account.client.get_telemetry.assert_not_awaited()
-    account.client.get_electric_status.assert_not_awaited()
+    client.get_telemetry.assert_not_awaited()
+    client.get_electric_status.assert_not_awaited()
 
 
-async def test_diagnostics_normalizes_generation_and_redacts_pii_fields(diagnostics):
-    account, result = await diagnostics(
+async def test_diagnostics_normalizes_generation_and_redacts_pii_fields():
+    client, result = await diagnostics(
         [
             {
                 "vin": "TESTVIN",
@@ -453,12 +444,10 @@ async def test_diagnostics_normalizes_generation_and_redacts_pii_fields(diagnost
         get_telemetry={},
         get_electric_status={},
     )
-    account.client.get_vehicle_status_21mm.assert_awaited_once_with("TESTVIN", "CA")
-    account.client.get_engine_status_21mm.assert_awaited_once_with("TESTVIN", "CA")
-    account.client.get_telemetry.assert_awaited_once_with("TESTVIN", "CA", "17CYPLUS")
-    account.client.get_electric_status.assert_awaited_once_with(
-        "TESTVIN", region="CA", generation="21MM"
-    )
+    client.get_vehicle_status_21mm.assert_awaited_once_with("TESTVIN", "CA")
+    client.get_engine_status_21mm.assert_awaited_once_with("TESTVIN", "CA")
+    client.get_telemetry.assert_awaited_once_with("TESTVIN", "CA", "17CYPLUS")
+    client.get_electric_status.assert_awaited_once_with("TESTVIN", region="CA", generation="21MM")
     assert result["options"] == {"automatic_wake_interval": 0}
     assert result["websocket"] == {"connected": False}
     vehicle = result["vehicle_list"]["data"][0]
