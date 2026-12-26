@@ -198,7 +198,7 @@ async def async_get_config_entry_diagnostics(
         except Exception as err:
             _LOGGER.debug("Telemetry diagnostics failed for VIN ...%s: %s", vin[-4:], err)
 
-        if transport is not None and transport.engine_transport is not None:
+        if transport is not None and not transport.uses_appsync:
             try:
                 user_engine_status = await fetch_engine_status(
                     client,

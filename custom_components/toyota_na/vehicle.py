@@ -187,7 +187,7 @@ async def fetch_vehicle_status(
     backdoor_type: str | None,
 ):
     """Fetch cached vehicle status using the generation's configured transport."""
-    kind = transport.status_transport
+    kind = transport.kind
     if kind == "graphql":
         return await client.graphql_get_vehicle_status(vin, backdoor_type, region)
     if kind == "legacy":
@@ -209,9 +209,7 @@ async def fetch_engine_status(
     brand: str,
 ):
     """Fetch REST engine status when the generation exposes a separate endpoint."""
-    kind = transport.engine_transport
-    if kind is None:
-        return None
+    kind = transport.kind
     if kind == "legacy":
         return await client.get_engine_status_17cy(vin, region)
     if kind == "route_21mm":
@@ -441,7 +439,7 @@ class ToyotaVehicle:
 
     @property
     def _command_map(self) -> dict[RemoteRequestCommand, str]:
-        if self._transport.command_transport == "legacy":
+        if self._transport.kind == "legacy":
             return _LEGACY_COMMAND_MAP
         return _MODERN_COMMAND_MAP
 
@@ -794,10 +792,10 @@ class ToyotaVehicle:
                 _LOGGER.debug("Error parsing cached vehicle status: %s", e)
 
         await self._poll("vehicle_status", self._read_vehicle_status)
-        if self._transport.engine_transport is not None:
+        if not self.uses_appsync:
             await self._poll("engine_status", self._read_engine_status)
-        if self.electric and not self.uses_appsync:
-            await self._poll("electric_status", self._read_electric_status)
+            if self.electric:
+                await self._poll("electric_status", self._read_electric_status)
         await self._poll("climate_settings", self.update_climate)
         await self._poll("tire_pressure", self.update_tire_pressure)
         if not self._climate_schedule_writes:
@@ -837,12 +835,10 @@ class ToyotaVehicle:
     async def read_after_refresh(self) -> None:
         """Read the other driving data once after waiting for the status upload."""
         reads: list[Callable[[], Awaitable[bool | None]]] = [self._read_telemetry]
-        if self.electric and not self.uses_appsync:
-            reads.append(self._read_electric_status)
-        if self._transport.engine_transport is not None:
-            reads.append(self._read_engine_status)
         if not self.uses_appsync:
-            reads.append(self.update_tire_pressure)
+            if self.electric:
+                reads.append(self._read_electric_status)
+            reads += [self._read_engine_status, self.update_tire_pressure]
         for read in reads:
             try:
                 await read()
@@ -983,7 +979,7 @@ class ToyotaVehicle:
             await self.send_charging_command(command)
             return
 
-        kind = self._transport.command_transport
+        kind = self._transport.kind
         command_name = self._command_map[command]
         if kind == "legacy":
             await self._client.remote_request_17cy(
@@ -1183,7 +1179,7 @@ class ToyotaVehicle:
         status = engine_status["status"]
         running = normalize_engine_state(status)
         # The legacy endpoint reports a stopped engine as "2".
-        if running is None and str(status) == "2" and self._transport.engine_transport == "legacy":
+        if running is None and str(status) == "2" and self._transport.kind == "legacy":
             running = False
         if running is None:
             return
