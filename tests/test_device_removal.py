@@ -38,38 +38,34 @@ async def removal(hass, setup_vehicles, hass_ws_client):
     return account, device, remove
 
 
-@pytest.mark.parametrize(
-    ("vehicles", "allowed"),
-    [
-        ([], True),
-        ([{"vin": "OTHERVIN"}], True),
-        ([{"vin": "SOLDVIN", "generation": "FUTURE"}], False),
-        (None, False),
-        ({}, False),
-        ([{}], False),
-        ([{"vin": 1}], False),
-        ([{"vin": "  "}], False),
-        ([{"vin": ["SOLDVIN"]}], False),
-    ],
-)
-async def test_removal_checks_the_account_including_unsupported_vehicles(
-    hass, removal, vehicles, allowed
-):
+async def test_removal_requires_a_complete_list_without_the_vehicle(hass, removal, subtests):
     account, device, remove = removal
-    account.client.get_user_vehicle_list.return_value = vehicles
+    lookup = account.client.get_user_vehicle_list
+    for vehicles in (
+        [{"vin": "SOLDVIN", "generation": "FUTURE"}],
+        None,
+        {},
+        [{}],
+        [{"vin": 1}],
+        [{"vin": "  "}],
+        [{"vin": ["SOLDVIN"]}],
+    ):
+        with subtests.test(vehicles=vehicles):
+            lookup.reset_mock()
+            lookup.return_value = vehicles
+            response = await remove()
+            lookup.assert_awaited_once()
+            assert response["success"] is False
+            assert response["error"]["message"] == REJECTED
+            assert dr.async_get(hass).async_get(device.id) is not None
 
-    response = await remove()
-
-    assert response["success"] is allowed
-    if allowed:
-        assert dr.async_get(hass).async_get(device.id) is None
-    else:
-        assert response["error"]["message"] == REJECTED
-        assert dr.async_get(hass).async_get(device.id) is not None
+    lookup.return_value = [{"vin": "OTHERVIN"}]
+    assert (await remove())["success"] is True
+    assert dr.async_get(hass).async_get(device.id) is None
 
 
 async def test_a_removed_vehicle_gets_its_entities_back_when_it_returns(hass, removal):
-    account, _, remove = removal
+    account, device, remove = removal
     vehicle = FakeVehicle(set(), vin="SOLDVIN")
     vehicle.remote_display = 7
 
@@ -82,8 +78,9 @@ async def test_a_removed_vehicle_gets_its_entities_back_when_it_returns(hass, re
     assert entity_id(hass, "sensor", "SOLDVIN.Remote Access")
     await poll([])
     account.client.get_user_vehicle_list.return_value = []
-    assert (await remove())["success"]
+    assert (await remove())["success"] is True
     await hass.async_block_till_done()
+    assert dr.async_get(hass).async_get(device.id) is None
     assert entity_id(hass, "sensor", "SOLDVIN.Remote Access") is None
 
     await poll([vehicle])
