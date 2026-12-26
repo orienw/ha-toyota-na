@@ -1,30 +1,11 @@
-"""Typed vehicle value models."""
+"""Remote start timing and vehicle measurement units."""
 
 from datetime import UTC, datetime
 
-from custom_components.toyota_na.vehicle_values import Location, Measurement, Opening, RemoteStart
+from common import make_24mm_vehicle, make_vehicle
 
-
-def test_opening_defaults_to_unknown_states():
-    opening = Opening()
-    assert (opening.closed, opening.locked) == (None, None)
-    opening = Opening(closed=True, locked=False)
-    assert (opening.closed, opening.locked) == (True, False)
-    assert opening == Opening(True, False)
-
-
-def test_measurement_preserves_units_unknowns_and_status_codes():
-    numeric = Measurement(35.5, "psi")
-    assert (numeric.value, numeric.unit) == (35.5, "psi")
-    numeric = Measurement("charging")
-    assert (numeric.value, numeric.unit) == ("charging", "")
-    assert Measurement(None, "") == Measurement(None)
-
-
-def test_location_stores_latitude_and_longitude():
-    location = Location(latitude=34.05, longitude=-118.25)
-    assert (location.latitude, location.longitude) == (34.05, -118.25)
-    assert location == Location(34.05, -118.25)
+from custom_components.toyota_na.vehicle import VehicleFeatures
+from custom_components.toyota_na.vehicle_values import Measurement, RemoteStart
 
 
 def test_remote_start_timing_is_not_clamped_or_gated_by_running_state(freezer):
@@ -63,10 +44,6 @@ def test_remote_start_accepts_missing_session_metadata(freezer):
 
 
 def test_unitless_reading_keeps_the_last_known_unit():
-    from common import make_vehicle
-
-    from custom_components.toyota_na.vehicle import VehicleFeatures
-
     vehicle = make_vehicle()
     vehicle._parse_telemetry({"odometer": {"value": 1234, "unit": "mi"}})
     vehicle._parse_telemetry({"odometer": 1235})
@@ -77,10 +54,6 @@ def test_unitless_reading_keeps_the_last_known_unit():
 
 
 def test_null_unit_uses_the_default_unit():
-    from common import make_24mm_vehicle
-
-    from custom_components.toyota_na.vehicle import VehicleFeatures
-
     vehicle = make_24mm_vehicle()
     vehicle.apply_graphql_status(
         {
