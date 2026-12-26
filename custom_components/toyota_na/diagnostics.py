@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import re
+from collections.abc import Awaitable
 from dataclasses import asdict
 from typing import TYPE_CHECKING, Any
 
@@ -97,6 +98,15 @@ def _without_error_text(response: Any) -> Any:
     }
 
 
+async def _read(source: str, vin: str, request: Awaitable[Any]) -> Any:
+    """Return a live reading without Toyota's error text, or None when the request fails."""
+    try:
+        return _without_error_text(await request)
+    except Exception as err:
+        _LOGGER.debug("%s diagnostics failed for VIN ...%s: %s", source, vin[-4:], err)
+        return None
+
+
 async def async_get_config_entry_diagnostics(
     hass: HomeAssistant, config_entry: ConfigEntry
 ) -> dict:
@@ -156,10 +166,6 @@ async def async_get_config_entry_diagnostics(
             if isinstance(vehicle, dict) and "vin" in vehicle:
                 user_vehicle_list[index] = {**vehicle, "vin": None}
             continue
-        user_vehicle_status = None
-        user_telemetry = None
-        user_engine_status = None
-        user_electric_status = None
         raw_generation = vehicle.get("generation")
         api_generation = raw_generation.strip().upper() if isinstance(raw_generation, str) else ""
         transport = transport_for(api_generation)
@@ -172,65 +178,37 @@ async def async_get_config_entry_diagnostics(
         backdoor_type = (
             raw_backdoor.lower() if isinstance(raw_backdoor, str) and raw_backdoor else None
         )
+        target = {"vin": vin, "generation": api_generation, "region": region, "brand": brand}
 
-        if transport is not None:
-            try:
-                user_vehicle_status = await fetch_vehicle_status(
-                    client,
-                    transport,
-                    vin=vin,
-                    generation=api_generation,
-                    region=region,
-                    brand=brand,
-                    backdoor_type=backdoor_type,
-                )
-            except Exception as err:
-                _LOGGER.debug(
-                    "Vehicle status diagnostics failed for VIN ...%s: %s",
-                    vin[-4:],
-                    err,
-                )
-
-        try:
-            # Telemetry and electric status are requested by generation.
-            if generation:
-                user_telemetry = await client.get_telemetry(vin, region, generation)
-        except Exception as err:
-            _LOGGER.debug("Telemetry diagnostics failed for VIN ...%s: %s", vin[-4:], err)
-
-        if transport is not None and not transport.uses_appsync:
-            try:
-                user_engine_status = await fetch_engine_status(
-                    client,
-                    transport,
-                    vin=vin,
-                    generation=api_generation,
-                    region=region,
-                    brand=brand,
-                )
-            except Exception as err:
-                _LOGGER.debug(
-                    "Engine status diagnostics failed for VIN ...%s: %s",
-                    vin[-4:],
-                    err,
-                )
-
-        try:
-            if api_generation and not (transport is not None and transport.uses_appsync):
-                user_electric_status = await client.get_electric_status(
-                    vin, region=region, generation=api_generation
-                )
-        except Exception as err:
-            _LOGGER.debug(
-                "Electric status diagnostics failed for VIN ...%s: %s",
-                vin[-4:],
-                err,
+        vehicle_status.append(
+            await _read(
+                "Vehicle status",
+                vin,
+                fetch_vehicle_status(client, transport, **target, backdoor_type=backdoor_type),
             )
-
-        vehicle_status.append(_without_error_text(user_vehicle_status))
-        telemetry.append(_without_error_text(user_telemetry))
-        engine_status.append(_without_error_text(user_engine_status))
-        electric_status.append(user_electric_status)
+            if transport is not None
+            else None
+        )
+        # Telemetry and electric status are requested by generation.
+        telemetry.append(
+            await _read("Telemetry", vin, client.get_telemetry(vin, region, generation))
+            if generation
+            else None
+        )
+        engine_status.append(
+            await _read("Engine status", vin, fetch_engine_status(client, transport, **target))
+            if transport is not None and not transport.uses_appsync
+            else None
+        )
+        electric_status.append(
+            await _read(
+                "Electric status",
+                vin,
+                client.get_electric_status(vin, region=region, generation=api_generation),
+            )
+            if api_generation and not (transport is not None and transport.uses_appsync)
+            else None
+        )
         climate_settings.append(getattr(vehicles.get(vin), "climate_settings", None) or None)
         climate_schedules.append(getattr(vehicles.get(vin), "climate_schedules", None) or None)
         tire_pressure.append(getattr(vehicles.get(vin), "tire_pressure", None) or None)
