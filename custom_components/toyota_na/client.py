@@ -558,7 +558,6 @@ class ToyotaOneClient:
         vin=None,
         region="US",
         backdoor_type=None,
-        raise_errors=False,
         read_only=False,
         fallback_query=None,
     ):
@@ -608,13 +607,13 @@ class ToyotaOneClient:
                             raise
                         result = {}
                 except TimeoutError, aiohttp.ClientError, json.JSONDecodeError:
-                    if original_data is not None and not raise_errors:
+                    if original_data is not None:
                         return original_data
                     raise
                 if not isinstance(result, dict):
                     if status >= 400:
                         result = {}
-                    elif raise_errors:
+                    elif not read_only:
                         raise RuntimeError("Toyota GraphQL returned an invalid response.")
                     else:
                         return original_data
@@ -638,7 +637,7 @@ class ToyotaOneClient:
                     continue
                 data = result.get("data")
                 if data is not None and not isinstance(data, dict):
-                    if raise_errors:
+                    if not read_only:
                         raise RuntimeError("Toyota GraphQL returned an invalid response.")
                     return original_data
                 if auth_key and status < 400 and not errors and data is not None:
@@ -664,7 +663,7 @@ class ToyotaOneClient:
                         status,
                         body[:500],
                     )
-                    if raise_errors:
+                    if not read_only:
                         raise RuntimeError(
                             f"Toyota GraphQL {operation_name} failed with HTTP {status}"
                         )
@@ -677,7 +676,7 @@ class ToyotaOneClient:
                         err.get("errorType"),
                         err.get("message"),
                     )
-                    if raise_errors:
+                    if not read_only:
                         extensions = err.get("extensions") or {}
                         code = (
                             extensions.get("responseCode")
@@ -703,7 +702,6 @@ class ToyotaOneClient:
             GRAPHQL_PRE_WAKE,
             {"guid": guid},
             region=region,
-            raise_errors=True,
         )
 
     async def graphql_confirm_subscription(self, vin, backdoor_type="hatch", region="US"):
@@ -715,7 +713,6 @@ class ToyotaOneClient:
             {"vin": vin, "backdoorType": backdoor_type},
             region=region,
             backdoor_type=backdoor_type,
-            raise_errors=True,
         )
 
     async def graphql_refresh_status(self, vin, region="US"):
@@ -725,7 +722,6 @@ class ToyotaOneClient:
             GRAPHQL_REFRESH_STATUS,
             {"vin": vin},
             region=region,
-            raise_errors=True,
         )
 
     async def graphql_get_vehicle_status(self, vin, backdoor_type="hatch", region="US"):
@@ -751,7 +747,6 @@ class ToyotaOneClient:
             {"command": command, "autoFixCommands": []},
             vin=vin,
             region=region,
-            raise_errors=True,
         )
         execution = data.get("executeRemoteCommand") if data else None
         return _require_remote_execution(execution)
@@ -798,7 +793,6 @@ class ToyotaOneClient:
                 variables,
                 vin=vin,
                 region=region,
-                raise_errors=True,
             )
             return _require_remote_execution(data.get(key) if data else None)
 

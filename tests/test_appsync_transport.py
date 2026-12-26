@@ -755,7 +755,6 @@ class GraphQLRecoveryTests(unittest.IsolatedAsyncioTestCase):
                 "Write",
                 "mutation Write { command }",
                 {},
-                raise_errors=True,
                 fallback_query="mutation Write { otherCommand }",
             )
         self.session.post.assert_called_once()
@@ -836,27 +835,17 @@ class GraphQLRecoveryTests(unittest.IsolatedAsyncioTestCase):
             _Response(403, {"errorType": "APPSYNC-AUTH-403"}),
             _Response(200, {"errors": [{"errorType": "APIGW-403"}]}),
         ):
-            for raise_errors in (False, True):
-                with self.subTest(status=response.status, raise_errors=raise_errors):
-                    self.auth.check_tokens.reset_mock()
-                    self.session.post.reset_mock()
-                    self.session.post.return_value = response
-                    request = client_module.ToyotaOneClient.graphql_request(
-                        self.client,
-                        "Read",
-                        "query Read { vin }",
-                        {},
-                        read_only=True,
-                        raise_errors=raise_errors,
+            with self.subTest(status=response.status):
+                self.auth.check_tokens.reset_mock()
+                self.session.post.reset_mock()
+                self.session.post.return_value = response
+                self.assertIsNone(
+                    await client_module.ToyotaOneClient.graphql_request(
+                        self.client, "Read", "query Read { vin }", {}, read_only=True
                     )
-                    if raise_errors:
-                        with self.assertRaises(RuntimeError) as caught:
-                            await request
-                        self.assertNotIsInstance(caught.exception, client_module.AuthError)
-                    else:
-                        self.assertIsNone(await request)
-                    self.assertEqual(2, self.session.post.call_count)
-                    self.auth.check_tokens.assert_awaited_once()
+                )
+                self.assertEqual(2, self.session.post.call_count)
+                self.auth.check_tokens.assert_awaited_once()
 
     async def test_failed_token_refresh_requests_reauthentication(self):
         self.session.post.return_value = _Response(401, {})
@@ -909,7 +898,7 @@ class GraphQLRecoveryTests(unittest.IsolatedAsyncioTestCase):
         self.session.post.return_value = _Response(401, {})
         with self.assertRaisesRegex(RuntimeError, "Credentials were refreshed"):
             await client_module.ToyotaOneClient.graphql_request(
-                self.client, "Write", "mutation Write { command }", {}, raise_errors=True
+                self.client, "Write", "mutation Write { command }", {}
             )
         self.session.post.assert_called_once()
         self.auth.check_tokens.assert_awaited_once_with(rejected_token="old-token")
@@ -929,7 +918,7 @@ class GraphQLRecoveryTests(unittest.IsolatedAsyncioTestCase):
             self.session.post.reset_mock()
             with self.assertRaises(RuntimeError):
                 await client_module.ToyotaOneClient.graphql_request(
-                    self.client, "Write", "mutation Write { command }", {}, raise_errors=True
+                    self.client, "Write", "mutation Write { command }", {}
                 )
             self.session.post.assert_called_once()
 
@@ -950,7 +939,6 @@ class GraphQLRecoveryTests(unittest.IsolatedAsyncioTestCase):
                                 operation,
                                 document,
                                 {},
-                                raise_errors=True,
                             )
                     self.session.post.assert_called_once()
                     sleep.assert_not_awaited()

@@ -165,5 +165,4 @@ class RemoteRuntimeTests(unittest.IsolatedAsyncioTestCase):
                     "SendRemoteCommand",
                     "mutation {}",
                     {},
-                    raise_errors=True,
                 )
