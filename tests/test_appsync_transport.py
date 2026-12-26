@@ -418,18 +418,18 @@ class GraphQLRecoveryTests(unittest.IsolatedAsyncioTestCase):
         )
         malformed = Response()
         malformed.text = AsyncMock(return_value="not json")
-        for failure, attempts in (
-            (Response(503, {}), 4),
-            (Response(403, {}), 2),
-            (Response(200, []), 2),
-            (Response(200, {"data": ["invalid"]}), 2),
-            (Response(200, {"data": {"getVehicleStatus": None}}), 2),
-            (original, 2),
-            (malformed, 2),
-            (aiohttp.ClientConnectionError("Disconnected"), 2),
-            (TimeoutError(), 2),
+        for name, failure, attempts in (
+            ("unavailable", Response(503, {}), 4),
+            ("forbidden", Response(403, {}), 2),
+            ("invalid body", Response(200, []), 2),
+            ("invalid data", Response(200, {"data": ["invalid"]}), 2),
+            ("missing status", Response(200, {"data": {"getVehicleStatus": None}}), 2),
+            ("same partial response", original, 2),
+            ("invalid JSON", malformed, 2),
+            ("disconnected", aiohttp.ClientConnectionError("Disconnected"), 2),
+            ("timeout", TimeoutError(), 2),
         ):
-            with self.subTest(failure=failure):
+            with self.subTest(failure=name):
                 self.session.post.reset_mock()
                 self.session.post.side_effect = [original, *([failure] * 3)]
                 with patch.object(client_module.asyncio, "sleep", AsyncMock()):

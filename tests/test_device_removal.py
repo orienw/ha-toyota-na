@@ -96,7 +96,7 @@ async def test_failed_lookup_does_not_authorize_removal(hass, removal, subtests)
         (TimeoutError(), "timeout"),
         (RuntimeError("[ONE-VL-10002]"), "unknown_error"),
     ):
-        with subtests.test(error=type(error)):
+        with subtests.test(error=type(error).__name__):
             account.client.get_user_vehicle_list.side_effect = error
 
             response = await remove()

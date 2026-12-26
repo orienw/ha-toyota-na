@@ -389,7 +389,7 @@ class TestClimateControls:
             cloud.update_climate_settings.side_effect = error
             for action, args in actions:
                 with (
-                    subtests.test(error=type(error), action=args[0]),
+                    subtests.test(error=type(error).__name__, action=args[0]),
                     pytest.raises(HomeAssistantError) as raised,
                 ):
                     await action(*args)

@@ -144,7 +144,7 @@ class TestButtons:
         )
         for door in doors:
             for locked in (True, False):
-                with subtests.test(door=door, locked=locked):
+                with subtests.test(door=door.name, locked=locked):
                     vehicle.features = {key: Opening(closed=True, locked=True) for key in doors}
                     vehicle.features[door] = Opening(closed=True, locked=locked)
                     for key in (
@@ -168,7 +168,7 @@ class TestButtons:
             Opening(closed=True, locked=None),
         ):
             for cargo_locked in (True, False):
-                with subtests.test(door=door, cargo_locked=cargo_locked):
+                with subtests.test(door=repr(door), cargo_locked=cargo_locked):
                     vehicle.features = {
                         VehicleFeatures.FrontDriverDoor: door,
                         VehicleFeatures.Trunk: Opening(closed=True, locked=cargo_locked),

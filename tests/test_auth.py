@@ -1404,7 +1404,7 @@ class AuthCallbackTests(unittest.IsolatedAsyncioTestCase):
                 (500, {"error": "invalid_grant"}, False),
                 (503, {}, False),
             ):
-                with self.subTest(status=status, body=body):
+                with self.subTest(status=status, body=repr(body)):
                     session.post.reset_mock()
                     response.status = status
                     response.json.side_effect = body if isinstance(body, ValueError) else None

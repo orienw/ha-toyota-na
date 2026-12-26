@@ -587,7 +587,7 @@ def test_older_or_missing_schedules_preserve_newer_readings(cloud, subtests):
     assert vehicle.charge_settings["schedules"] == [SCHEDULE]
     assert vehicle.features[VehicleFeatures.ChargeScheduleCount].value == 1
     for generation in (ApiVehicleGeneration.CY17, ApiVehicleGeneration.MM21):
-        with subtests.test(generation=generation):
+        with subtests.test(generation=generation.value):
             vehicle = cloud.make_vehicle(generation)
             vehicle._parse_electric_status(
                 {
@@ -879,7 +879,7 @@ async def test_schedule_services_preserve_failure_messages_with_ha_exception_typ
             ),
         ):
             vehicle.update_charge_schedule.side_effect = error
-            with subtests.test(service=service, error=type(error)):
+            with subtests.test(service=service, error=type(error).__name__):
                 with pytest.raises(expected_type) as raised:
                     await hass.services.async_call(
                         DOMAIN, service, {"vehicle": device_id, "schedule_id": 1}, blocking=True

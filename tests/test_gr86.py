@@ -62,7 +62,10 @@ class GR86Tests(unittest.IsolatedAsyncioTestCase):
     async def test_missing_capabilities_and_inactive_access_block_commands(self):
         (vehicle,) = await get_vehicles(self.client)
         for command in (RemoteRequestCommand.EngineStart, RemoteRequestCommand.HazardsOn):
-            with self.subTest(command=command), self.assertRaisesRegex(ValueError, "unavailable"):
+            with (
+                self.subTest(command=command.name),
+                self.assertRaisesRegex(ValueError, "unavailable"),
+            ):
                 await vehicle.send_command(command)
         vehicle._remote_capabilities = {}
         with self.assertRaisesRegex(ValueError, "unavailable"):

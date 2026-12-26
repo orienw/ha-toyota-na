@@ -251,7 +251,7 @@ class VehicleCommandTests(unittest.IsolatedAsyncioTestCase):
             RemoteRequestCommand.HazardsOff: "hazard-off",
         }
         for command, name in commands.items():
-            with self.subTest(command=command):
+            with self.subTest(command=command.name):
                 await vehicle.send_command(command)
                 client.remote_request_21mm.assert_awaited_with("TESTVIN", name, "US")
         client.remote_request_17cyplus.assert_not_awaited()
@@ -260,7 +260,7 @@ class VehicleCommandTests(unittest.IsolatedAsyncioTestCase):
 class EngineStatusTests(unittest.IsolatedAsyncioTestCase):
     async def test_push_received_during_engine_poll_wins(self):
         for generation in (ApiVehicleGeneration.MM21, ApiVehicleGeneration.CY17PLUS):
-            with self.subTest(generation=generation):
+            with self.subTest(generation=generation.value):
 
                 async def get_engine_status(*args):
                     vehicle.apply_graphql_status(
@@ -347,7 +347,7 @@ class VehicleRefreshTransportTests(unittest.IsolatedAsyncioTestCase):
             ApiVehicleGeneration.CY17PLUS,
             ApiVehicleGeneration.MM21,
         ):
-            with self.subTest(generation=generation):
+            with self.subTest(generation=generation.value):
                 client = types.SimpleNamespace(
                     auth=types.SimpleNamespace(get_guid=AsyncMock(return_value="guid"))
                 )
@@ -657,7 +657,7 @@ class VehicleStateTests(unittest.TestCase):
             generation=ApiVehicleGeneration.CY17,
         )
         for vehicle in (legacy, make_vehicle()):
-            with self.subTest(generation=vehicle.generation):
+            with self.subTest(generation=vehicle.generation.value):
                 vehicle._parse_telemetry(
                     {
                         "lastTimestamp": "2026-08-14T12:02:00Z",
@@ -1235,7 +1235,7 @@ class VehicleStateTests(unittest.TestCase):
                     {"lastTimestamp": "2026-10-31T00:07:38Z", **{key: value for key in openings}}
                 )
                 for feature in openings.values():
-                    with self.subTest(factory=factory.__name__, value=value, feature=feature):
+                    with self.subTest(factory=factory.__name__, value=value, feature=feature.name):
                         self.assertEqual(closed, vehicle.features[feature].closed)
 
     def test_failed_status_poll_does_not_let_telemetry_overwrite_untimestamped_status(self):

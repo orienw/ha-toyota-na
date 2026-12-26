@@ -93,7 +93,7 @@ async def test_charge_select_reports_validation_and_operation_failures(
         ),
     ):
         vehicle.set_charge_setting.side_effect = error
-        with subtests.test(error=type(error)):
+        with subtests.test(error=type(error).__name__):
             with pytest.raises(expected_type) as raised:
                 await select_option(hass, select, "90%")
             assert str(raised.value) == str(error)
@@ -137,7 +137,7 @@ async def test_failed_read_after_an_accepted_change_is_not_reported_as_a_failure
         aiohttp.ClientConnectionError("Connection lost"),
         RuntimeError("Toyota GraphQL request failed"),
     ):
-        with subtests.test(failure=type(failure)):
+        with subtests.test(failure=type(failure).__name__):
             client.update_charge_settings.reset_mock()
             client.graphql_get_vehicle_status.side_effect = [status(), failure]
             await select_option(hass, select, "90%")

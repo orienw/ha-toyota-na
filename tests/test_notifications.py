@@ -70,7 +70,7 @@ class NotificationHistoryTests(unittest.IsolatedAsyncioTestCase):
     async def test_failed_or_unusable_reads_keep_the_last_notifications(self):
         await self.poll()
         for failure in (RuntimeError("[APIGW-403]"), {"status": "error"}, None):
-            with self.subTest(failure=failure):
+            with self.subTest(failure=repr(failure)):
                 if isinstance(failure, Exception):
                     self.client.get_notification_history.side_effect = failure
                 else:

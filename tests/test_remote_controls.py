@@ -49,7 +49,7 @@ async def test_advertised_controls_use_generation_transport(subtests):
             (RemoteRequestCommand.TrunkUnlock, "trunk-unlock"),
             (RemoteRequestCommand.TrunkLock, "trunk-lock"),
         ):
-            with subtests.test(generation=generation, command=command):
+            with subtests.test(generation=generation.value, command=command.name):
                 if vehicle.uses_appsync and command == RemoteRequestCommand.TrunkLock:
                     with pytest.raises(ValueError):
                         await vehicle.send_command(command)

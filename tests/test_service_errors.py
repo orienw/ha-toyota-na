@@ -182,7 +182,9 @@ async def test_expected_command_failures_use_home_assistant_errors(hass, command
         ),
     ):
         for domain, service, target, operation in actions:
-            with subtests.test(domain=domain, service=service, target=target, error=type(error)):
+            with subtests.test(
+                domain=domain, service=service, target=target, error=type(error).__name__
+            ):
                 with patch.object(vehicle, operation, AsyncMock(side_effect=error)) as send:
                     with pytest.raises(expected_type) as raised:
                         await hass.services.async_call(domain, service, target, blocking=True)
@@ -209,7 +211,9 @@ async def test_cancellation_and_unexpected_errors_propagate(hass, commands, subt
     polls = account.get_vehicles.await_count
     for error in (asyncio.CancelledError(), KeyError("broken payload")):
         for domain, service, target, operation in actions:
-            with subtests.test(domain=domain, service=service, target=target, error=type(error)):
+            with subtests.test(
+                domain=domain, service=service, target=target, error=type(error).__name__
+            ):
                 with patch.object(vehicle, operation, AsyncMock(side_effect=error)):
                     with pytest.raises(type(error)) as raised:
                         await hass.services.async_call(domain, service, target, blocking=True)

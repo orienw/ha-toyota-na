@@ -74,7 +74,7 @@ class ClimateScheduleFormatTests(unittest.TestCase):
             (ZONE, "23:30", "06:30", ["Tuesday", "Thursday"]),
             (ZoneInfo("Asia/Tokyo"), "01:30", "16:30", ["Sunday", "Tuesday"]),
         ):
-            with self.subTest(zone=zone):
+            with self.subTest(zone=zone.key):
                 body = build_climate_schedule(
                     SETTINGS,
                     None,
@@ -118,7 +118,7 @@ class ClimateScheduleFormatTests(unittest.TestCase):
             ("07:30", january, "23:30", ["Sunday"]),
             ("07:30", july, "23:30", ["Sunday"]),
         ):
-            with self.subTest(utc_time=utc_time, now=now):
+            with self.subTest(utc_time=utc_time, now=now.isoformat()):
                 local = local_climate_schedule({**saved, "time": utc_time}, ZONE, now=now)
                 self.assertEqual(
                     (local_time, days, None), (local["time"], local["days"], local["date"])
@@ -148,7 +148,7 @@ class ClimateScheduleFormatTests(unittest.TestCase):
         # Toyota's app converts a repeating schedule without a date on today's date.
         undated = {**saved, "date": None}
         for now, local_time in ((january, "07:00"), (july, "08:00")):
-            with self.subTest(undated=now):
+            with self.subTest(undated=now.isoformat()):
                 self.assertEqual(local_time, local_climate_schedule(undated, ZONE, now=now)["time"])
         edited = build_climate_schedule(SETTINGS, undated, {"time": "07:00"}, ZONE, now=july)
         self.assertEqual(("14:00", "07-13-2026"), (edited["time"], edited["date"]))
