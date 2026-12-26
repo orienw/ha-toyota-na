@@ -91,14 +91,14 @@ class TokenStorageTests(unittest.IsolatedAsyncioTestCase):
                 with self.subTest(zone=zone):
                     os.environ["TZ"] = zone
                     time.tzset()
-                    auth = auth_module.ToyotaOneAuth(refresh_secs=-30)
+                    auth = auth_module.ToyotaOneAuth()
                     with patch.object(auth_module.time, "time", return_value=1800000000):
                         auth._extract_tokens(self.token_response())
                         auth.refresh_tokens = AsyncMock()
                         self.assertEqual(1800003600, auth.get_tokens()["expires_at"])
                         self.assertEqual("access", await auth.get_access_token())
                         auth.refresh_tokens.assert_not_awaited()
-                    with patch.object(auth_module.time, "time", return_value=1800003570):
+                    with patch.object(auth_module.time, "time", return_value=1800003420):
                         await auth.check_tokens()
                     auth.refresh_tokens.assert_awaited_once()
         finally:
@@ -178,7 +178,7 @@ class TokenStorageTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(before, auth.get_tokens())
 
     async def test_runtime_refreshes_near_expiry_instead_of_every_five_minutes(self):
-        auth = auth_module.ToyotaOneAuth(refresh_secs=-180)
+        auth = auth_module.ToyotaOneAuth()
         with patch.object(auth_module.time, "time", return_value=1800000000):
             auth._extract_tokens(self.token_response())
         auth.refresh_tokens = self.refresh_with(auth, self.token_response())
@@ -190,22 +190,10 @@ class TokenStorageTests(unittest.IsolatedAsyncioTestCase):
             await asyncio.gather(*(auth.get_access_token() for _ in range(4)))
         auth.refresh_tokens.assert_awaited_once()
 
-    async def test_default_auth_refresh_interval_is_preserved(self):
-        auth = auth_module.ToyotaOneAuth()
-        with patch.object(auth_module.time, "time", return_value=1800000000):
-            auth._extract_tokens(self.token_response())
-        auth.refresh_tokens = self.refresh_with(auth, self.token_response())
-        with patch.object(auth_module.time, "time", return_value=1800000299):
-            self.assertEqual("guid", await auth.get_guid())
-        auth.refresh_tokens.assert_not_awaited()
-        with patch.object(auth_module.time, "time", return_value=1800000300):
-            self.assertEqual("access", await auth.get_access_token())
-        auth.refresh_tokens.assert_awaited_once()
-
     async def test_short_lived_tokens_do_not_refresh_repeatedly_inside_the_margin(self):
         for lifetime in (120, 10):
             with self.subTest(lifetime=lifetime):
-                auth = auth_module.ToyotaOneAuth(refresh_secs=-180)
+                auth = auth_module.ToyotaOneAuth()
                 response = {**self.token_response(), "expires_in": lifetime}
                 with patch.object(auth_module.time, "time", return_value=1800000000):
                     auth._extract_tokens(response)
@@ -860,7 +848,7 @@ class TestAuthFlow:
         entry.add_to_hass(hass)
         auth = MagicMock(check_tokens=AsyncMock(side_effect=LoginError()))
         with (
-            patch("custom_components.toyota_na.ToyotaOneAuth", return_value=auth) as auth_type,
+            patch("custom_components.toyota_na.ToyotaOneAuth", return_value=auth),
             patch(
                 "custom_components.toyota_na.ToyotaOneClient",
                 return_value=types.SimpleNamespace(auth=auth),
@@ -873,7 +861,6 @@ class TestAuthFlow:
         assert reauth_flows(hass, entry)
         assert errors_logged(caplog, "custom_components.toyota_na")
         assert entry.data == {"device_id": "existing-device", "tokens": {"access_token": "expired"}}
-        assert auth_type.call_args.kwargs["refresh_secs"] == -180
 
 
 @pytest.mark.parametrize("error", [aiohttp.ClientConnectionError("Offline"), TimeoutError()])

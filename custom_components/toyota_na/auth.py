@@ -15,6 +15,8 @@ from .exceptions import LoginError, NotLoggedIn, TokenExpired
 from .session import HTTP_TIMEOUT, request_session
 
 _LOGGER = logging.getLogger(__name__)
+# Seconds before expiry to refresh the sign-in.
+REFRESH_MARGIN = 180
 
 SSO_PROVIDER_CHOICES = frozenset({"google", "facebook", "apple"})
 
@@ -80,9 +82,8 @@ class ToyotaOneAuth:
         "https://login.toyotadriverslogin.com/json/realms/root/realms/tmna-native/authenticate"
     )
 
-    def __init__(self, callback=None, initial_tokens=None, refresh_secs=300, session=None):
+    def __init__(self, callback=None, initial_tokens=None, session=None):
         self._callback = callback
-        self._refresh_secs = refresh_secs
         self._session = session
         self._access_token = None
         self._refresh_token = None
@@ -188,17 +189,9 @@ class ToyotaOneAuth:
             if not (
                 now >= self._expires_at
                 or (rejected_token is not None and self._access_token == rejected_token)
-                or self._refresh_secs == 0
-                or (self._refresh_secs > 0 and now >= self._updated_at + self._refresh_secs)
-                or (
-                    self._refresh_secs < 0
-                    and now
-                    >= self._expires_at
-                    - min(
-                        -self._refresh_secs,
-                        (self._expires_at - self._updated_at) / 10,
-                    )
-                )
+                or now
+                >= self._expires_at
+                - min(REFRESH_MARGIN, (self._expires_at - self._updated_at) / 10)
             ):
                 return
             if self._stopping:

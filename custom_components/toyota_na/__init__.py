@@ -395,7 +395,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ToyotaConfigEntry) -> bo
     )
     client = ToyotaOneClient(
         ToyotaOneAuth(
-            refresh_secs=-180,
             initial_tokens=saved_tokens,
             callback=update_tokens,
             session=session,
