@@ -20,7 +20,7 @@ from homeassistant.core import HomeAssistant
 from .client import ToyotaOneClient
 from .generations import transport_for
 from .vehicle import fetch_engine_status, fetch_vehicle_status
-from .vehicle_helpers import vehicle_vin
+from .vehicle_helpers import vehicle_route, vehicle_vin
 
 _LOGGER = logging.getLogger(__name__)
 # Toyota's structured response codes, never its free text.
@@ -170,14 +170,7 @@ async def async_get_config_entry_diagnostics(
         api_generation = raw_generation.strip().upper() if isinstance(raw_generation, str) else ""
         transport = transport_for(api_generation)
         generation = transport.endpoint_generation if transport is not None else api_generation
-        raw_region = vehicle.get("region")
-        region = raw_region.upper() if isinstance(raw_region, str) and raw_region else "US"
-        raw_brand = vehicle.get("brand")
-        brand = raw_brand.upper() if isinstance(raw_brand, str) and raw_brand else "T"
-        raw_backdoor = vehicle.get("backdoorType")
-        backdoor_type = (
-            raw_backdoor.lower() if isinstance(raw_backdoor, str) and raw_backdoor else None
-        )
+        region, brand, backdoor_type = vehicle_route(vehicle)
         target = {"vin": vin, "generation": api_generation, "region": region, "brand": brand}
 
         vehicle_status.append(

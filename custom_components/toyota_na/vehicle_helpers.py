@@ -27,6 +27,18 @@ def vehicle_vin(record: Any) -> str | None:
     return vin if isinstance(vin, str) and vin and vin == vin.strip() else None
 
 
+def vehicle_route(vehicle: Mapping[str, Any]) -> tuple[str, str, str | None]:
+    """Return the region, brand and backdoor type that requests for a vehicle carry."""
+    region = vehicle.get("region")
+    brand = vehicle.get("brand")
+    backdoor_type = vehicle.get("backdoorType")
+    return (
+        region.upper() if isinstance(region, str) and region else "US",
+        brand.upper() if isinstance(brand, str) and brand else "T",
+        backdoor_type.lower() if isinstance(backdoor_type, str) and backdoor_type else None,
+    )
+
+
 def has_remote_subscription(vehicle: Mapping[str, Any]) -> bool:
     """Normalize the subscription shapes returned by different API generations."""
     remote_status = vehicle.get("remoteSubscriptionStatus")

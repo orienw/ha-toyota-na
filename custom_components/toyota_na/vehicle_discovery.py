@@ -13,6 +13,7 @@ from .vehicle_helpers import (
     is_electric_vehicle,
     is_plug_in_hybrid,
     normalize_remote_display,
+    vehicle_route,
     vehicle_vin,
 )
 
@@ -64,14 +65,7 @@ async def get_vehicles(
             continue
 
         generation = ApiVehicleGeneration(generation_name)
-        raw_brand = api_vehicle.get("brand")
-        raw_region = api_vehicle.get("region")
-        raw_backdoor = api_vehicle.get("backdoorType")
-        region = raw_region.upper() if isinstance(raw_region, str) and raw_region else "US"
-        brand = raw_brand.upper() if isinstance(raw_brand, str) and raw_brand else "T"
-        backdoor_type = (
-            raw_backdoor.lower() if isinstance(raw_backdoor, str) and raw_backdoor else None
-        )
+        region, brand, backdoor_type = vehicle_route(api_vehicle)
         subscribed = has_remote_subscription(api_vehicle)
         electric = is_electric_vehicle(api_vehicle)
         plug_in_hybrid = is_plug_in_hybrid(api_vehicle)
