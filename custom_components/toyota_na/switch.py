@@ -32,21 +32,15 @@ async def async_setup_entry(hass, config_entry, async_add_entities):
         registry = er.async_get(hass)
         entries = er.async_entries_for_config_entry(registry, config_entry.entry_id)
         for vehicle in coordinator.data or []:
-            for schedules, identifier_key, name in (
-                (vehicle.charge_settings.get("schedules"), "settingId", "Charge Schedule "),
-                (
-                    vehicle.climate_schedules.get("airConditioningReservation"),
-                    "reservationNo",
-                    "Climate Schedule ",
-                ),
-            ):
+            for switch in SCHEDULE_SWITCHES:
+                schedules = switch.schedules(vehicle)
                 if not isinstance(schedules, list) or any(
-                    not isinstance(schedule, dict) or schedule.get(identifier_key) is None
+                    not isinstance(schedule, dict) or schedule.get(switch.key) is None
                     for schedule in schedules
                 ):
                     continue
-                prefix = vehicle_entity_unique_id(vehicle.vin, name)
-                current_ids = {f"{prefix}{schedule[identifier_key]}" for schedule in schedules}
+                prefix = vehicle_entity_unique_id(vehicle.vin, f"{switch.label} ")
+                current_ids = {f"{prefix}{schedule[switch.key]}" for schedule in schedules}
                 for entry in entries:
                     if (
                         entry.domain == "switch"
@@ -70,29 +64,13 @@ async def async_setup_entry(hass, config_entry, async_add_entities):
                 )
                 if entity.available:
                     yield entity
-            for schedule in vehicle.charge_settings.get("schedules") or []:
-                if not isinstance(schedule, dict) or schedule.get("settingId") is None:
-                    continue
-                identifier = str(schedule["settingId"])
-                entity = ToyotaChargeScheduleSwitch(
-                    identifier,
-                    config_entry,
-                    coordinator,
-                    f"Charge Schedule {identifier}",
-                    vehicle.vin,
-                )
-                if entity.available:
-                    yield entity
-
-            for schedule in vehicle.climate_schedules.get("airConditioningReservation") or []:
-                if not isinstance(schedule, dict) or schedule.get("reservationNo") is None:
-                    continue
-                identifier = str(schedule["reservationNo"])
-                entity = ToyotaClimateScheduleSwitch(
-                    identifier, coordinator, f"Climate Schedule {identifier}", vehicle.vin
-                )
-                if entity.available:
-                    yield entity
+            for switch in SCHEDULE_SWITCHES:
+                for schedule in switch.schedules(vehicle) or []:
+                    if not isinstance(schedule, dict) or schedule.get(switch.key) is None:
+                        continue
+                    entity = switch(str(schedule[switch.key]), coordinator, vehicle.vin)
+                    if entity.available:
+                        yield entity
 
     setup_entity_discovery(
         config_entry,
@@ -175,24 +153,60 @@ class ToyotaClimatePreferenceSwitch(ToyotaClimateSettingsSwitch):
         return {"parameter": (*self._setting, enabled)}
 
 
-class ToyotaClimateScheduleSwitch(ToyotaNABaseEntity, SwitchEntity):
+class ToyotaScheduleSwitch(ToyotaNABaseEntity, SwitchEntity):
+    """Turn one saved schedule on or off."""
+
     _attr_entity_category = EntityCategory.CONFIG
     _attr_icon = "mdi:calendar-clock"
+    label: str
+    key: str
 
-    def __init__(self, identifier, *args):
-        super().__init__(*args)
+    def __init__(self, identifier, coordinator, vin):
+        super().__init__(coordinator, f"{self.label} {identifier}", vin)
         self._identifier = identifier
+
+    @staticmethod
+    def schedules(vehicle):
+        """Return the schedules Toyota last reported for the vehicle."""
+        raise NotImplementedError
+
+    async def _update_schedule(self, vehicle, enabled):
+        raise NotImplementedError
 
     @property
     def schedule(self):
-        schedules = (
-            self.vehicle.climate_schedules.get("airConditioningReservation")
-            if self.vehicle
-            else None
-        )
+        schedules = self.schedules(self.vehicle) if self.vehicle else None
         return next(
-            (item for item in schedules or [] if str(item["reservationNo"]) == self._identifier), {}
+            (
+                item
+                for item in schedules or []
+                if isinstance(item, dict) and str(item.get(self.key)) == self._identifier
+            ),
+            {},
         )
+
+    async def async_turn_on(self, **kwargs):
+        await self._set_enabled(True)
+
+    async def async_turn_off(self, **kwargs):
+        await self._set_enabled(False)
+
+    async def _set_enabled(self, enabled):
+        vehicle = self.vehicle
+        if vehicle is None or not self.available:
+            raise ServiceValidationError(f"This {self.label.lower()} is unavailable.")
+        with translate_service_errors(self.coordinator):
+            await self._update_schedule(vehicle, enabled)
+        self.coordinator.async_update_listeners()
+
+
+class ToyotaClimateScheduleSwitch(ToyotaScheduleSwitch):
+    label = "Climate Schedule"
+    key = "reservationNo"
+
+    @staticmethod
+    def schedules(vehicle):
+        return vehicle.climate_schedules.get("airConditioningReservation")
 
     @property
     def available(self):
@@ -214,45 +228,19 @@ class ToyotaClimateScheduleSwitch(ToyotaNABaseEntity, SwitchEntity):
             return local_climate_schedule(self.schedule, dt_util.get_default_time_zone())
         return None
 
-    async def async_turn_on(self, **kwargs):
-        await self._set_enabled(True)
-
-    async def async_turn_off(self, **kwargs):
-        await self._set_enabled(False)
-
-    async def _set_enabled(self, enabled):
-        vehicle = self.vehicle
-        if vehicle is None or not self.available:
-            raise ServiceValidationError("This climate schedule is unavailable.")
-        with translate_service_errors(self.coordinator):
-            await vehicle.update_climate_schedule(
-                self._identifier, zone=dt_util.get_default_time_zone(), enabled=enabled
-            )
-        self.coordinator.async_update_listeners()
-
-
-class ToyotaChargeScheduleSwitch(ToyotaNABaseEntity, SwitchEntity):
-    _attr_entity_category = EntityCategory.CONFIG
-    _attr_icon = "mdi:calendar-clock"
-
-    def __init__(self, identifier, config_entry, *args):
-        super().__init__(*args)
-        self._identifier = identifier
-        self._config_entry = config_entry
-
-    @property
-    def schedule(self):
-        if self.vehicle is None:
-            return {}
-        schedules = self.vehicle.charge_settings.get("schedules") or []
-        return next(
-            (
-                item
-                for item in schedules
-                if isinstance(item, dict) and str(item.get("settingId")) == self._identifier
-            ),
-            {},
+    async def _update_schedule(self, vehicle, enabled):
+        await vehicle.update_climate_schedule(
+            self._identifier, zone=dt_util.get_default_time_zone(), enabled=enabled
         )
+
+
+class ToyotaChargeScheduleSwitch(ToyotaScheduleSwitch):
+    label = "Charge Schedule"
+    key = "settingId"
+
+    @staticmethod
+    def schedules(vehicle):
+        return vehicle.charge_settings.get("schedules")
 
     @property
     def available(self):
@@ -274,17 +262,9 @@ class ToyotaChargeScheduleSwitch(ToyotaNABaseEntity, SwitchEntity):
             for key in ("startTime", "endTime", "daysOfTheWeek", "settingId")
         }
 
-    async def async_turn_on(self, **kwargs):
-        await self._set_enabled(True)
+    async def _update_schedule(self, vehicle, enabled):
+        await vehicle.update_charge_schedule(self._identifier, enabled=enabled)
+        record_vehicle_wake(self.hass, self.coordinator.config_entry, self.vin)
 
-    async def async_turn_off(self, **kwargs):
-        await self._set_enabled(False)
 
-    async def _set_enabled(self, enabled):
-        vehicle = self.vehicle
-        if vehicle is None or not self.available:
-            raise ServiceValidationError("This charge schedule is unavailable.")
-        with translate_service_errors(self.coordinator):
-            await vehicle.update_charge_schedule(self._identifier, enabled=enabled)
-        record_vehicle_wake(self.hass, self._config_entry, self.vin)
-        self.coordinator.async_update_listeners()
+SCHEDULE_SWITCHES = (ToyotaChargeScheduleSwitch, ToyotaClimateScheduleSwitch)
