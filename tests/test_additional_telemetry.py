@@ -204,7 +204,7 @@ async def test_rest_ranges_keep_zero_values_and_report_distance_units(
 ):
     hass.config.units = US_CUSTOMARY_SYSTEM if unit == "mi" else METRIC_SYSTEM
     vehicle = factory()
-    vehicle._has_electric = True
+    vehicle._has_electric = vehicle._plug_in_hybrid = True
     vehicle._has_remote_subscription = False
     vehicle._parse_electric_status(
         {
@@ -232,6 +232,17 @@ async def test_rest_ranges_keep_zero_values_and_report_distance_units(
         assert state.attributes["unit_of_measurement"] == unit
         assert state.attributes["device_class"] == SensorDeviceClass.DISTANCE
     assert entity_id(hass, "sensor", "TESTVIN.EV Travelable Distance") is None
+
+
+async def test_battery_electric_vehicle_has_no_gasoline_range(hass, setup_vehicles):
+    vehicle = make_vehicle()
+    vehicle._has_electric = True
+    vehicle._parse_electric_status(
+        {"vehicleInfo": {"chargeInfo": {"evDistance": 24, "gasolineTravelableDistance": 0}}}
+    )
+    await setup_vehicles([vehicle])
+    assert entity_id(hass, "sensor", "TESTVIN.EV Range")
+    assert entity_id(hass, "sensor", "TESTVIN.Gasoline Range") is None
 
 
 async def test_removed_ev_travelable_distance_sensor_leaves_the_registry(hass, setup_vehicles):
@@ -357,7 +368,7 @@ async def test_returned_measurements_are_discovered_without_subscription(
     hass, setup_vehicles, subtests
 ):
     vehicle = make_vehicle()
-    vehicle._has_electric = True
+    vehicle._has_electric = vehicle._plug_in_hybrid = True
     vehicle._has_remote_subscription = False
     vehicle._feature_flags = {"electric": 2, "vehicleState": 0}
     vehicle.apply_graphql_status(deepcopy(STATUS))

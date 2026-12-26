@@ -105,6 +105,12 @@ async def async_setup_entry(
                     continue
                 if vehicle.electric is False and config["electric"]:
                     continue
+                # Like Toyota's app. Battery-electric vehicles always report 0.
+                if (
+                    config["feature"] is VehicleFeatures.GasolineRange
+                    and not vehicle.plug_in_hybrid
+                ):
+                    continue
                 yield ToyotaSensor(
                     config["feature"],
                     config.get("icon"),

@@ -182,7 +182,7 @@ REST_ELECTRIC_READINGS = {
 
 
 async def test_rest_readings_reach_their_own_sensors(hass, toyota):
-    car = payloads.vehicle_entry("17CY", True)
+    car = payloads.vehicle_entry("17CY", True) | {"fuelType": "I"}
     vin = car["vin"]
     cloud, entry = await toyota([car])
     entry.runtime_data.client.get_tire_pressure = AsyncMock(return_value=None)
@@ -264,7 +264,7 @@ async def test_appsync_readings_reach_their_own_sensors(hass, toyota):
     def reading(value, unit=None):
         return {"value": value, "unit": unit}
 
-    car = payloads.vehicle_entry("24MM", True)
+    car = payloads.vehicle_entry("24MM", True) | {"fuelType": "I"}
     vin = car["vin"]
     cloud, entry = await toyota([car])
     cloud.telemetry[vin] = {}
@@ -295,7 +295,7 @@ async def test_appsync_readings_reach_their_own_sensors(hass, toyota):
         },
         "electric": {
             "battery": {
-                "stateOfChargeDisplay": reading(72, "%"),
+                "plugInEnergy": reading(72, "%"),
                 "travelableDistance": reading(41, "mi"),
                 "travelableDistanceAC": reading(38, "mi"),
             },
