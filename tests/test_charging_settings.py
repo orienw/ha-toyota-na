@@ -62,11 +62,6 @@ def select_unique_ids(hass, entry):
     }
 
 
-async def push(hass, account):
-    account.coordinator.async_set_updated_data(account.coordinator.data)
-    await hass.async_block_till_done()
-
-
 async def select_option(hass, select, option):
     await hass.services.async_call(
         "select", "select_option", {"entity_id": select, "option": option}, blocking=True
@@ -194,26 +189,26 @@ async def test_missing_target_uses_explicit_support_and_preserves_unknown_state(
     ):
         with subtests.test(flags=flags):
             vehicle._feature_flags = flags
-            await push(hass, account)
+            await account.publish()
             assert hass.states.get(select).state == "unavailable"
 
     vehicle._feature_flags = {"chargeSetting": 1}
     vehicle.apply_graphql_status(
         status({"limitSelectionValues": ["Full", "80%"], "chargeSettings": {"targetLimit": None}})
     )
-    await push(hass, account)
+    await account.publish()
     state = hass.states.get(select)
     assert state.attributes["options"] == ["100%", "80%"]
     assert state.state == "unknown"
     assert entity_id(hass, "sensor", "TESTVIN24.Charge Target") is None
     vehicle._generation = ApiVehicleGeneration.MM21
-    await push(hass, account)
+    await account.publish()
     assert hass.states.get(select).state == "unavailable"
     vehicle._generation = ApiVehicleGeneration.BEV26
-    await push(hass, account)
+    await account.publish()
     assert hass.states.get(select).state == "unknown"
     vehicle._has_remote_subscription = False
-    await push(hass, account)
+    await account.publish()
     assert hass.states.get(select).state == "unavailable"
 
 
@@ -269,7 +264,7 @@ async def test_selects_appear_only_on_supported_vehicles(hass, setup_vehicles):
     account = await setup_vehicles([vehicle])
     assert select_unique_ids(hass, account.entry) == set()
     vehicle.apply_graphql_status(status())
-    await push(hass, account)
+    await account.publish()
     assert select_unique_ids(hass, account.entry) == {
         f"TESTVIN24.{name}" for name, *_ in CHARGE_SETTINGS.values()
     }
@@ -280,13 +275,13 @@ async def test_selects_appear_only_on_supported_vehicles(hass, setup_vehicles):
 
     assert all(available())
     vehicle._generation = ApiVehicleGeneration.MM21
-    await push(hass, account)
+    await account.publish()
     assert not any(available())
     vehicle._generation = ApiVehicleGeneration.BEV26
-    await push(hass, account)
+    await account.publish()
     assert all(available())
     vehicle._has_remote_subscription = False
-    await push(hass, account)
+    await account.publish()
     assert not any(available())
 
 
@@ -339,12 +334,12 @@ async def test_charge_and_power_supply_controls_follow_their_own_feature_flags(
                     "powerSupply": 1,
                     feature: value,
                 }
-                await push(hass, account)
+                await account.publish()
                 assert hass.states.get(select).state == "unavailable"
                 with pytest.raises(ValueError, match="unavailable"):
                     await vehicle.set_charge_setting(field, option)
         vehicle._feature_flags = {"remoteCommands": 2, feature: 1}
-        await push(hass, account)
+        await account.publish()
         assert hass.states.get(select).state != "unavailable"
         await vehicle.set_charge_setting(field, option)
     assert client.update_charge_settings.await_count == 4
@@ -380,7 +375,7 @@ async def test_explicitly_unknown_target_clears_the_charge_target_like_its_selec
             "chargeSettings": settings,
         }
         vehicle.apply_graphql_status(status(charging))
-        await push(hass, account)
+        await account.publish()
         return hass.states.get(sensor).state, hass.states.get(select).state
 
     assert await report(2, {"targetLimit": {"value": None, "unit": "%"}}) == ("unknown", "unknown")

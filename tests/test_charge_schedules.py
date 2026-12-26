@@ -140,11 +140,6 @@ def fake_clock():
         yield sleeps
 
 
-async def push(hass, account):
-    account.coordinator.async_set_updated_data(account.coordinator.data)
-    await hass.async_block_till_done()
-
-
 def switch_unique_ids(hass, entry):
     return {
         item.unique_id
@@ -379,7 +374,7 @@ async def test_deleted_schedule_becomes_unavailable(hass, setup_vehicles, cloud)
     changes = async_capture_events(hass, EVENT_STATE_CHANGED)
 
     await vehicle.update_charge_schedule(1, delete=True)
-    await push(hass, account)
+    await account.publish()
 
     # The switch reports the schedule gone before the stale entity is removed.
     assert [
@@ -617,14 +612,14 @@ async def test_deleted_schedule_is_removed_and_reused_id_is_discovered(
     assert switch is not None
 
     vehicle._store_charge_schedules([], None)
-    await push(hass, account)
+    await account.publish()
     assert entity_id(hass, "switch", SCHEDULE_SWITCH) is None
     assert hass.states.get(switch) is None
     assert switch_unique_ids(hass, account.entry) == set()
 
     vehicle._store_charge_schedules([deepcopy(SCHEDULE)], None)
-    await push(hass, account)
-    await push(hass, account)
+    await account.publish()
+    await account.publish()
     assert switch_unique_ids(hass, account.entry) == {SCHEDULE_SWITCH}
     assert hass.states.get(entity_id(hass, "switch", SCHEDULE_SWITCH)).state == "on"
     # Home Assistant rejects a switch added twice as a duplicate unique ID.
@@ -678,7 +673,7 @@ async def test_missing_or_incomplete_schedule_lists_do_not_remove_entities(
     for schedules in (None, {}, [None], [{}], [{"settingId": None}]):
         with subtests.test(schedules=schedules):
             vehicle.charge_settings["schedules"] = schedules
-            await push(hass, account)
+            await account.publish()
             assert switch_unique_ids(hass, account.entry) == {SCHEDULE_SWITCH}
 
 
@@ -715,7 +710,7 @@ async def test_older_or_missing_schedule_payload_and_subscription_loss_preserve_
     vehicle._store_charge_schedules([], "2026-09-21T14:00:00Z")
     vehicle._store_charge_schedules(None, "2026-09-21T16:00:00Z")
     vehicle._has_remote_subscription = False
-    await push(hass, account)
+    await account.publish()
     assert switch_unique_ids(hass, account.entry) == {SCHEDULE_SWITCH}
     assert duplicates(caplog, "switch") == []
 

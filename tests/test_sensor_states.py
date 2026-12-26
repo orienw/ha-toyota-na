@@ -53,8 +53,7 @@ async def sensors(hass, setup_vehicles):
 
     async def update(feature, value, unit=""):
         vehicle.features[feature] = Measurement(value, unit)
-        account.coordinator.async_set_updated_data(account.coordinator.data)
-        await hass.async_block_till_done()
+        await account.publish()
 
     return vehicle, ids, update
 
@@ -311,11 +310,13 @@ async def remote_access(hass, setup_vehicles):
     account = await setup_vehicles([vehicle, other])
     assert sensor_unique_ids(hass, account.entry) == {"TESTVIN.Remote Access"}
 
-    async def refresh():
-        account.coordinator.async_set_updated_data(account.coordinator.data)
-        await hass.async_block_till_done()
-
-    return vehicle, other, account, entity_id(hass, "sensor", "TESTVIN.Remote Access"), refresh
+    return (
+        vehicle,
+        other,
+        account,
+        entity_id(hass, "sensor", "TESTVIN.Remote Access"),
+        account.publish,
+    )
 
 
 async def test_states_follow_the_app_banners(hass, remote_access, subtests):

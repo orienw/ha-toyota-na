@@ -1,8 +1,7 @@
 """Fixtures that set up the integration in a real Home Assistant."""
 
-from contextlib import ExitStack
 from dataclasses import dataclass
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock
 
 import pytest
 from common import FakeClient, FakeWebSocket, account_entry, set_up
@@ -44,71 +43,59 @@ class Account:
     get_vehicles: AsyncMock
     websocket: FakeWebSocket
 
-
-@pytest.fixture
-async def setup_vehicles(hass, caplog):
-    """Return a function that sets up an account whose vehicle list is the given vehicles.
-
-    The patches last until teardown, since every coordinator refresh reads the list again.
-    """
-    with ExitStack() as stack:
-
-        async def setup(vehicles, *, options=None, data=None) -> Account:
-            get_vehicles = AsyncMock(return_value=vehicles)
-            stack.enter_context(patch("custom_components.toyota_na.get_vehicles", get_vehicles))
-            stack.enter_context(patch("custom_components.toyota_na.ToyotaOneClient", FakeClient))
-            stack.enter_context(
-                patch("custom_components.toyota_na.ToyotaWebSocketHandler", FakeWebSocket)
-            )
-            # Poll right after a command. Locks import their own copy of the delay.
-            for module in ("", ".lock"):
-                stack.enter_context(
-                    patch(f"custom_components.toyota_na{module}.COMMAND_REFRESH_DELAY", 0)
-                )
-            # A wake interval of 0 keeps setup from waking the vehicle.
-            entry = account_entry(options={CONF_WAKE_INTERVAL: 0, **(options or {})}, data=data)
-            entry.add_to_hass(hass)
-            await set_up(hass, entry, caplog)
-            runtime = entry.runtime_data
-            return Account(
-                entry,
-                runtime.coordinator,
-                runtime.client,
-                get_vehicles,
-                runtime.ws_handler,
-            )
-
-        yield setup
-        # Unload while the patches are still active.
-        for entry in hass.config_entries.async_entries(DOMAIN):
-            if entry.state is ConfigEntryState.LOADED:
-                assert await hass.config_entries.async_unload(entry.entry_id)
+    async def publish(self):
+        """Send edited vehicle readings to the entities without polling Toyota."""
+        self.coordinator.async_set_updated_data(self.coordinator.data)
+        await self.coordinator.hass.async_block_till_done()
 
 
 @pytest.fixture
-async def toyota(hass, caplog):
+async def setup_account(hass, caplog, monkeypatch):
+    """Load a test account and unload it while its cloud patches are still active."""
+    # Poll right after a command. Locks import their own copy of the delay.
+    for module in ("", ".lock"):
+        monkeypatch.setattr(f"custom_components.toyota_na{module}.COMMAND_REFRESH_DELAY", 0)
+
+    async def setup(*, options=None, data=None):
+        # A wake interval of 0 keeps setup from waking the vehicle.
+        entry = account_entry(options={CONF_WAKE_INTERVAL: 0, **(options or {})}, data=data)
+        entry.add_to_hass(hass)
+        await set_up(hass, entry, caplog)
+        return entry
+
+    yield setup
+    for entry in hass.config_entries.async_entries(DOMAIN):
+        if entry.state is ConfigEntryState.LOADED:
+            assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+@pytest.fixture
+def setup_vehicles(setup_account, monkeypatch):
+    """Return the given vehicles on every coordinator refresh."""
+    monkeypatch.setattr("custom_components.toyota_na.ToyotaOneClient", FakeClient)
+    monkeypatch.setattr("custom_components.toyota_na.ToyotaWebSocketHandler", FakeWebSocket)
+
+    async def setup(vehicles, *, options=None, data=None) -> Account:
+        get_vehicles = AsyncMock(return_value=vehicles)
+        monkeypatch.setattr("custom_components.toyota_na.get_vehicles", get_vehicles)
+        entry = await setup_account(options=options, data=data)
+        runtime = entry.runtime_data
+        return Account(entry, runtime.coordinator, runtime.client, get_vehicles, runtime.ws_handler)
+
+    return setup
+
+
+@pytest.fixture
+def toyota(hass, setup_account, monkeypatch):
     """Set up an account against a fake cloud serving the given vehicles."""
     hass.config.units = US_CUSTOMARY_SYSTEM
-    with ExitStack() as stack:
 
-        async def setup(vehicles):
-            cloud = ToyotaCloud(vehicles)
-            stack.enter_context(
-                patch(
-                    "custom_components.toyota_na.async_create_clientsession",
-                    return_value=cloud.session,
-                )
-            )
-            for module in ("", ".lock"):
-                stack.enter_context(
-                    patch(f"custom_components.toyota_na{module}.COMMAND_REFRESH_DELAY", 0)
-                )
-            entry = account_entry(options={CONF_WAKE_INTERVAL: 0})
-            entry.add_to_hass(hass)
-            await set_up(hass, entry, caplog)
-            return cloud, entry
+    async def setup(vehicles):
+        cloud = ToyotaCloud(vehicles)
+        monkeypatch.setattr(
+            "custom_components.toyota_na.async_create_clientsession",
+            lambda *args, **kwargs: cloud.session,
+        )
+        return cloud, await setup_account()
 
-        yield setup
-        for entry in hass.config_entries.async_entries(DOMAIN):
-            if entry.state is ConfigEntryState.LOADED:
-                assert await hass.config_entries.async_unload(entry.entry_id)
+    return setup

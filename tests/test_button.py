@@ -42,11 +42,6 @@ def registry_entries(hass, entry, domain):
     ]
 
 
-async def update(hass, account):
-    account.coordinator.async_set_updated_data(account.coordinator.data)
-    await hass.async_block_till_done()
-
-
 def add_registry_entries(hass, entities):
     """Register entities an earlier version created, before setup runs."""
     registry = er.async_get(hass)
@@ -153,7 +148,7 @@ class TestButtons:
                         VehicleFeatures.GlassHatch,
                     ):
                         vehicle.features[key] = Opening(closed=True, locked=not locked)
-                    await update(hass, account)
+                    await account.publish()
                     assert hass.states.get(lock).state == ("locked" if locked else "unlocked")
 
     async def test_primary_lock_is_unknown_without_reported_door_locks(
@@ -173,7 +168,7 @@ class TestButtons:
                         VehicleFeatures.FrontDriverDoor: door,
                         VehicleFeatures.Trunk: Opening(closed=True, locked=cargo_locked),
                     }
-                    await update(hass, account)
+                    await account.publish()
                     assert hass.states.get(lock).state == "unknown"
 
     async def test_lock_availability_tracks_capabilities(self, hass, controls):
@@ -187,7 +182,7 @@ class TestButtons:
         )
 
         vehicle.supported.remove(RemoteRequestCommand.DoorUnlock)
-        await update(hass, account)
+        await account.publish()
 
         assert hass.states.get(lock.entity_id).state == "unavailable"
 
@@ -211,7 +206,7 @@ async def test_windows_and_moonroof_use_the_home_assistant_window_icon(hass, set
     for closed in (True, False):
         for feature in windows.values():
             vehicle.features[feature] = Opening(closed=closed)
-        await update(hass, account)
+        await account.publish()
         for name in windows:
             assert attributes(name)["device_class"] == "window"
             assert "icon" not in attributes(name)
@@ -235,7 +230,7 @@ class TestBinarySensorCleanup:
         assert hass.states.get(door).state == ("off" if closed else "on")
 
         vehicle.features[VehicleFeatures.FrontDriverDoor] = Opening(closed=None, locked=True)
-        await update(hass, account)
+        await account.publish()
 
         assert hass.states.get(lock).state == "off"
         assert hass.states.get(door).state == "unavailable"
@@ -334,10 +329,10 @@ class TestNumericSensors:
         for value, unit in ((35, "psi"), (35, "PSI"), (35, ""), (35, None), (None, "kPa")):
             with subtests.test(value=value, unit=unit):
                 vehicle.features[VehicleFeatures.SpareTirePressure] = Measurement(value, unit)
-                await update(hass, account)
+                await account.publish()
                 assert hass.states.get(pressure).state == ("unknown" if value is None else "35")
         vehicle.features[VehicleFeatures.SpareTirePressure] = Measurement(35, "atm")
-        await update(hass, account)
+        await account.publish()
         assert hass.states.get(pressure).state == "unknown"
 
 
@@ -352,11 +347,11 @@ class TestDeviceTracker:
         events = async_capture_events(hass, EVENT_STATE_CHANGED)
 
         await account.coordinator.async_refresh()
-        await update(hass, account)
+        await account.publish()
         assert not [event for event in events if event.data["entity_id"] == tracker]
 
         vehicle.features[VehicleFeatures.ParkingLocation] = Location(34.06, -118.25)
-        await update(hass, account)
+        await account.publish()
         assert [
             event.data["new_state"].attributes["latitude"]
             for event in events

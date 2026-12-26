@@ -4,17 +4,12 @@ import logging
 from unittest.mock import AsyncMock, Mock
 
 import payloads
-from common import entity_id
+from common import entity_id, poll
 from ha_helpers import get_diagnostics_for_config_entry
 from homeassistant.const import EntityCategory
 from homeassistant.helpers import entity_registry as er
 
 from custom_components.toyota_na import vehicle as vehicle_module
-
-
-async def poll(hass, entry):
-    await entry.runtime_data.coordinator.async_refresh()
-    await hass.async_block_till_done()
 
 
 async def test_failed_reads_are_independent_per_vehicle_and_clear_on_recovery(

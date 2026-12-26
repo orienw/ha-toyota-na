@@ -418,11 +418,7 @@ async def health(hass, setup_vehicles):
     }
     account = await setup_vehicles([vehicle])
 
-    async def refresh():
-        account.coordinator.async_set_updated_data(account.coordinator.data)
-        await hass.async_block_till_done()
-
-    return vehicle, account, health_entities(hass, account.entry, "TESTVIN"), refresh
+    return vehicle, account, health_entities(hass, account.entry, "TESTVIN"), account.publish
 
 
 async def test_health_entities_show_the_app_tiles(hass, health):

@@ -11,7 +11,7 @@ from unittest.mock import patch
 import aiohttp
 import payloads
 import pytest
-from common import entity_id
+from common import entity_id, poll
 from ha_helpers import async_fire_time_changed
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import Context
@@ -40,11 +40,6 @@ def reauth_started(hass):
     return any(
         flow["context"]["source"] == "reauth" for flow in hass.config_entries.flow.async_progress()
     )
-
-
-async def poll(hass, entry):
-    await entry.runtime_data.coordinator.async_refresh()
-    await hass.async_block_till_done()
 
 
 def pushed_status(vin, odometer_miles):

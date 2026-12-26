@@ -38,11 +38,6 @@ CLIMATE_SETTINGS = {
 }
 
 
-async def push(hass, account):
-    account.coordinator.async_set_updated_data(account.coordinator.data)
-    await hass.async_block_till_done()
-
-
 async def count_polls(hass, account):
     """Count the account polls once pending work and any deferred refresh have run."""
     await settle(hass)
@@ -150,7 +145,7 @@ async def test_app_feature_flags_do_not_hide_observed_sensor_values(hass, setup_
     for flags in ({}, {"evBattery": 0}, {"evBattery": 2}):
         with subtests.test(flags=flags):
             vehicle._feature_flags = flags
-            await push(hass, account)
+            await account.publish()
             assert hass.states.get(sensor).state == "80"
 
 
@@ -164,10 +159,10 @@ async def test_app_maintenance_does_not_hide_observed_lock_state(hass, setup_veh
     lock = entity_id(hass, "lock", "TESTVIN.")
     assert hass.states.get(lock).state == "locked"
     vehicle._feature_flags = {"vehicleState": 2, "remoteCommands": 1}
-    await push(hass, account)
+    await account.publish()
     assert hass.states.get(lock).state == "locked"
     vehicle._feature_flags["vehicleState"] = 1
-    await push(hass, account)
+    await account.publish()
     assert hass.states.get(lock).state == "locked"
 
 
@@ -278,12 +273,12 @@ async def test_stolen_vehicle_commands_return_after_recovery(hass, setup_vehicle
     account = await setup_vehicles([vehicle])
     assert entities(hass, account.entry, "button", "lock") == {}
     vehicle._remote_display = 7
-    await push(hass, account)
+    await account.publish()
     controls = entities(hass, account.entry, "button", "lock")
     assert {"TESTVIN.Flash Hazards", "TESTVIN.Refresh Status", "TESTVIN."} <= set(controls)
     assert all(hass.states.get(control).state != "unavailable" for control in controls.values())
     vehicle._remote_display = 11
-    await push(hass, account)
+    await account.publish()
     assert all(hass.states.get(control).state == "unavailable" for control in controls.values())
 
 
@@ -293,7 +288,7 @@ async def test_stolen_vehicle_keeps_showing_its_data(hass, setup_vehicles):
     account = await setup_vehicles([vehicle])
     fuel = entity_id(hass, "sensor", "TESTVIN.Fuel Level")
     vehicle._remote_display = 10
-    await push(hass, account)
+    await account.publish()
     assert hass.states.get(fuel).state == "61"
 
 
@@ -321,7 +316,7 @@ async def test_charging_buttons_follow_state_without_duplicate_entities(
     ):
         with subtests.test(state=state):
             vehicle._parse_graphql_electric_status({"charging": {"chargingState": state}})
-            await push(hass, account)
+            await account.publish()
             assert available_buttons() == ([expected] if expected else [])
     # Home Assistant rejects a button added twice as a duplicate unique ID.
     assert duplicates(caplog, "button") == []
@@ -497,7 +492,7 @@ async def test_native_controls_follow_vehicle_units_bounds_and_availability(
     await hass.services.async_call("switch", "turn_off", {"entity_id": enabled}, blocking=True)
     assert hass.states.get(enabled).state == "off"
     vehicle._feature_flags = {"remoteClimate": 2}
-    await push(hass, account)
+    await account.publish()
     assert hass.states.get(temperature).state == "unavailable"
     assert hass.states.get(enabled).state == "unavailable"
     # Home Assistant skips an unavailable entity, so the switch never reaches the vehicle.
@@ -515,7 +510,7 @@ async def test_save_remains_visible_across_polls(hass, setup_vehicles, climate):
     assert account.coordinator.data == [vehicle]
 
     await vehicle.update_climate_settings(temperature=24)
-    await push(hass, account)
+    await account.publish()
 
     temperature = entity_id(hass, "number", "TESTVIN.Climate Temperature")
     assert float(hass.states.get(temperature).state) == 24

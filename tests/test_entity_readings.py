@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock
 
 import payloads
 import pytest
-from common import entity_id
+from common import entity_id, poll
 
 from custom_components.toyota_na.const import BINARY_SENSORS, SENSORS
 
@@ -28,11 +28,6 @@ WINDOWS = [f"{position} Window" for position in POSITIONS]
 TIRE_WARNINGS = [f"{position} Tire Pressure Warning" for position in (*POSITIONS, "Spare")]
 LOCKS = [f"{name} Lock" for name in (*DOORS, "Trunk Door")]
 OPENINGS = [*DOORS, *WINDOWS, *CARGO, *LOCKS, *TIRE_WARNINGS]
-
-
-async def poll(hass, entry):
-    await entry.runtime_data.coordinator.async_refresh()
-    await hass.async_block_till_done()
 
 
 def sensors(hass, vin, names):

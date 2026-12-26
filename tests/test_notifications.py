@@ -135,14 +135,10 @@ async def notifications(hass, setup_vehicles, freezer):
         if item.domain == "event"
     } == {"TESTVIN.Notifications"}
 
-    async def refresh():
-        account.coordinator.async_set_updated_data(account.coordinator.data)
-        await hass.async_block_till_done()
-
     def events(vin="TESTVIN"):
         return fired(changes, entity_id(hass, "event", f"{vin}.Notifications"))
 
-    return vehicle, unread, refresh, events
+    return vehicle, unread, account.publish, events
 
 
 async def test_new_notifications_fire_oldest_first_after_seeding(notifications):

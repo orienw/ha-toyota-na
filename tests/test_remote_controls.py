@@ -91,14 +91,12 @@ async def test_window_directions_and_sunroof_follow_explicit_capabilities(hass, 
 
     vehicle._extended_capabilities["powerWindowsCloseCapable"] = True
     vehicle._extended_capabilities["moonroofCloseCapable"] = True
-    account.coordinator.async_set_updated_data(account.coordinator.data)
-    await hass.async_block_till_done()
+    await account.publish()
     assert button("Close Windows")
     assert button("Close Sunroof")
 
     vehicle._feature_flags = {"remoteCommands": 2}
-    account.coordinator.async_set_updated_data(account.coordinator.data)
-    await hass.async_block_till_done()
+    await account.publish()
     for name in ("Open Windows", "Close Windows", "Close Sunroof"):
         assert hass.states.get(button(name)).state == "unavailable"
 

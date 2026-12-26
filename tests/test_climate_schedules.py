@@ -503,13 +503,9 @@ class Schedules:
             "switch", "turn_off", {"entity_id": self.switch(number)}, blocking=True
         )
 
-    async def push(self):
-        self.account.coordinator.async_set_updated_data(self.account.coordinator.data)
-        await self.hass.async_block_till_done()
-
     async def shown(self):
         """Return the schedules the sensor shows once the vehicle's state is next written."""
-        await self.push()
+        await self.account.publish()
         return self.hass.states.get(self.sensor).attributes["schedules"]
 
 
@@ -707,7 +703,7 @@ class TestClimateSchedules:
                 }
                 cloud.get_climate_schedules.reset_mock()
                 await vehicle.update_climate_schedules()
-                await schedules.push()
+                await schedules.account.publish()
                 assert cloud.get_climate_schedules.await_count == int(offered)
                 state = hass.states.get(schedules.switch(1))
                 assert state.state == ("on" if offered else "unavailable")
@@ -1014,8 +1010,8 @@ class TestClimateSchedules:
         caplog.clear()
         schedules.cloud.server["airConditioningReservation"] = [deepcopy(SCHEDULE)]
         await schedules.vehicle.update_climate_schedules()
-        await schedules.push()
-        await schedules.push()
+        await schedules.account.publish()
+        await schedules.account.publish()
         # The schedule's ID comes back as the same switch, added once.
         assert schedules.switch(1) == switch
         assert hass.states.get(switch).state == "on"

@@ -140,10 +140,6 @@ class Controls:
     async def turn_off(self, name):
         await self.call(name, "turn_off")
 
-    async def push(self):
-        self.account.coordinator.async_set_updated_data(self.account.coordinator.data)
-        await self.hass.async_block_till_done()
-
 
 @pytest.fixture
 async def controls(hass, setup_vehicles):
@@ -199,7 +195,7 @@ class TestClimateControls:
         hass.config.units = units
         cloud.server.update(settings)
         await controls.vehicle.update_climate()
-        await controls.push()
+        await controls.account.publish()
         for value, saved in expected.items():
             await controls.set_value("Climate Temperature", value)
             assert cloud.server["temperature"] == saved
@@ -212,7 +208,7 @@ class TestClimateControls:
     @pytest.mark.parametrize("units", [METRIC_SYSTEM, US_CUSTOMARY_SYSTEM])
     async def test_nan_temperature_is_rejected_in_either_unit(self, hass, controls, units):
         hass.config.units = units
-        await controls.push()
+        await controls.account.publish()
         with pytest.raises(ServiceValidationError, match="must be a finite number"):
             await controls.set_value("Climate Temperature", float("nan"))
         controls.cloud.update_climate_settings.assert_not_awaited()
@@ -278,10 +274,10 @@ class TestClimateControls:
             await controls.turn_off("Front Defroster")
         cloud.update_climate_settings.assert_not_awaited()
         assert vehicle.climate_settings == before
-        await controls.push()
+        await controls.account.publish()
         assert controls.state("Front Defroster").state == "on"
         await vehicle.update_climate()
-        await controls.push()
+        await controls.account.publish()
         assert controls.state("Front Defroster").state == "unavailable"
 
     async def test_fan_and_unavailable_seat_modes_are_rejected_before_write(
@@ -441,7 +437,7 @@ class TestClimateControls:
                     f"{controls.ids[args[0]]} are missing or not currently available"
                 ]
         controls.cloud.update_climate_settings.assert_not_awaited()
-        await controls.push()
+        await controls.account.publish()
         for name in ("Climate Fan Speed", "Climate Airflow", "Use Climate Settings"):
             assert controls.state(name).state == "unavailable"
 
@@ -467,7 +463,7 @@ class TestClimateControls:
         cloud = controls.cloud
         cloud.server["settingsOn"] = False
         await controls.vehicle.update_climate()
-        await controls.push()
+        await controls.account.publish()
         assert controls.state("Use Climate Settings").state == "off"
         await controls.select_option("Driver Seat Climate", "Ventilate")
         assert not cloud.server["settingsOn"]
@@ -478,7 +474,7 @@ class TestClimateControls:
         cloud.server["minAirFlow"] = None
         cloud.server.pop("maxAirFlow")
         await controls.vehicle.update_climate()
-        await controls.push()
+        await controls.account.publish()
         fan = controls.state("Climate Fan Speed")
         assert (fan.attributes["min"], fan.attributes["max"]) == (1, 7)
         await controls.set_value("Climate Fan Speed", 7)

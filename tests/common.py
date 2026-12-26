@@ -263,6 +263,12 @@ async def set_up(hass: HomeAssistant, entry: MockConfigEntry, caplog) -> None:
     assert not errors
 
 
+async def poll(hass: HomeAssistant, entry: MockConfigEntry) -> None:
+    """Read the account and let Home Assistant finish publishing the updates."""
+    await entry.runtime_data.coordinator.async_refresh()
+    await hass.async_block_till_done()
+
+
 async def settle(hass: HomeAssistant) -> None:
     """Run pending work, then any refresh the coordinator's 10 s cooldown deferred."""
     await hass.async_block_till_done(wait_background_tasks=True)
