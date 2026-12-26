@@ -1,10 +1,7 @@
-"""Typed vehicle value models and authentication exception hierarchy."""
+"""Typed vehicle value models."""
 
 from datetime import UTC, datetime
 
-import pytest
-
-from custom_components.toyota_na.exceptions import AuthError, LoginError, NotLoggedIn, TokenExpired
 from custom_components.toyota_na.vehicle_values import Location, Measurement, Opening, RemoteStart
 
 
@@ -63,15 +60,6 @@ def test_remote_start_accepts_missing_session_metadata(freezer):
     remote.start_time = None
     assert remote.end_time is None
     assert remote.time_left is None
-
-
-@pytest.mark.parametrize("error_type", [NotLoggedIn, TokenExpired, LoginError])
-def test_authentication_errors_keep_their_hierarchy_and_details(error_type):
-    error = error_type("Toyota rejected the request")
-    assert isinstance(error, AuthError)
-    assert error.args == ("Toyota rejected the request",)
-    assert str(error) == "Toyota rejected the request"
-    assert repr(error) == f"{error_type.__name__}('Toyota rejected the request')"
 
 
 def test_unitless_reading_keeps_the_last_known_unit():

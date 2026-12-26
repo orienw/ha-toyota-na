@@ -836,59 +836,50 @@ class TestAuthFlow:
         assert entry.data["tokens"] == {"guid": "account", "access_token": "token"}
         setup_entry.assert_awaited_once_with(hass, entry)
 
-    async def test_setup_removes_saved_password_even_when_tokens_are_expired(self, hass, caplog):
-        entry = MockConfigEntry(
-            domain=DOMAIN,
-            data={
-                "device_id": "existing-device",
-                "tokens": {"access_token": "expired"},
-                "password": "old-password",
-            },
-        )
-        entry.add_to_hass(hass)
-        auth = MagicMock(check_tokens=AsyncMock(side_effect=LoginError()))
-        with (
-            patch("custom_components.toyota_na.ToyotaOneAuth", return_value=auth),
-            patch(
-                "custom_components.toyota_na.ToyotaOneClient",
-                return_value=types.SimpleNamespace(auth=auth),
-            ),
-        ):
-            assert not await hass.config_entries.async_setup(entry.entry_id)
-            await hass.async_block_till_done()
 
+@pytest.mark.parametrize(
+    ("answer", "reason"),
+    [
+        ((400, {"error": "invalid_grant"}), None),
+        (aiohttp.ClientConnectionError("Offline"), "Offline"),
+        (TimeoutError(), "TimeoutError"),
+    ],
+)
+async def test_startup_refresh_removes_saved_password_and_only_reauths_on_rejection(
+    hass, caplog, answer, reason
+):
+    entry = account_entry(data={"password": "old-password"})
+    entry.data["tokens"].update(expires_at=time.time() - 3600, updated_at=time.time() - 7200)
+    saved = copy.deepcopy(dict(entry.data))
+    del saved["password"]
+    entry.add_to_hass(hass)
+    service = SignInService(access_token=[answer])
+    with patch("custom_components.toyota_na.async_create_clientsession", return_value=service):
+        assert not await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert not service.answers["access_token"]
+    assert entry.data == saved
+    if reason is None:
         assert entry.state is ConfigEntryState.SETUP_ERROR
         assert reauth_flows(hass, entry)
         assert errors_logged(caplog, "custom_components.toyota_na")
-        assert entry.data == {"device_id": "existing-device", "tokens": {"access_token": "expired"}}
+    else:
+        assert entry.state is ConfigEntryState.SETUP_RETRY
+        assert entry.reason == reason
+        assert not reauth_flows(hass, entry)
+        assert await hass.config_entries.async_unload(entry.entry_id)
 
 
-@pytest.mark.parametrize("error", [aiohttp.ClientConnectionError("Offline"), TimeoutError()])
-async def test_startup_token_refresh_network_failure_retries_setup(hass, error):
-    entry = account_entry(
-        data={
-            "tokens": {
-                "access_token": "test-expired-access",
-                "refresh_token": "test-refresh",
-                "id_token": "test-id",
-                "expires_at": time.time() - 3600,
-                "updated_at": time.time() - 7200,
-                "guid": "test-guid",
-                "clock": "unix",
-            }
-        }
-    )
+async def test_session_without_an_expiry_requests_sign_in_at_startup(hass):
+    entry = account_entry()
+    entry.data["tokens"]["expires_at"] = None
     entry.add_to_hass(hass)
-    with patch.object(auth_module.ToyotaOneAuth, "refresh_tokens", side_effect=error) as refresh:
-        try:
-            assert not await hass.config_entries.async_setup(entry.entry_id)
-            await hass.async_block_till_done()
-
-            refresh.assert_awaited_once()
-            assert entry.state is ConfigEntryState.SETUP_RETRY
-            assert not reauth_flows(hass, entry)
-        finally:
-            assert await hass.config_entries.async_unload(entry.entry_id)
+    assert not await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert entry.state is ConfigEntryState.SETUP_ERROR
+    assert reauth_flows(hass, entry)
+    assert entry.reason == "No Toyota session is saved. Sign in again."
 
 
 class AuthPromptTests(unittest.IsolatedAsyncioTestCase):
