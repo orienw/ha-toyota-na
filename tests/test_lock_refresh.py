@@ -5,9 +5,17 @@ import types
 from unittest.mock import AsyncMock
 
 import pytest
-from common import entity_id, make_17cy_vehicle, make_24mm_vehicle, make_vehicle
+from common import (
+    FakeClient,
+    account_entry,
+    entity_id,
+    make_17cy_vehicle,
+    make_24mm_vehicle,
+    make_vehicle,
+)
 from homeassistant.helpers import entity_registry as er
 
+from custom_components.toyota_na import ToyotaCoordinator
 from custom_components.toyota_na.command_refresh import refresh_after_command
 from custom_components.toyota_na.const import DOMAIN
 from custom_components.toyota_na.exceptions import TokenExpired
@@ -84,6 +92,15 @@ async def test_delayed_status_updates_the_lock_without_account_reads_or_wakes(
     vehicle.poll_vehicle_refresh.assert_not_awaited()
 
 
+async def follow_lock(hass, vehicle):
+    """Run the follow-up without loading entities, and catch any account-wide poll."""
+    client = FakeClient(None)
+    coordinator = ToyotaCoordinator(hass, account_entry(), client)
+    coordinator.data = [vehicle]
+    await refresh_after_command(coordinator, vehicle.vin, RemoteRequestCommand.DoorLock, delay=0)
+    client.get_user_vehicle_list.assert_not_awaited()
+
+
 @pytest.mark.parametrize(
     "responses, initial, expected_reads",
     [
@@ -96,27 +113,20 @@ async def test_delayed_status_updates_the_lock_without_account_reads_or_wakes(
     ids=["already_updated", "still_stale", "empty", "retry_read_failure", "partial_status"],
 )
 async def test_followup_stops_on_the_requested_state_and_caps_cached_reads(
-    hass, setup_vehicles, responses, initial, expected_reads
+    hass, responses, initial, expected_reads
 ):
     read = AsyncMock(side_effect=responses)
     vehicle = make_vehicle(types.SimpleNamespace(get_vehicle_status_21mm=read))
     vehicle._parse_vehicle_status(rest_status(initial))
-    account = await setup_vehicles([vehicle])
-    polls = account.get_vehicles.await_count
 
-    await refresh_after_command(
-        account.coordinator, vehicle.vin, RemoteRequestCommand.DoorLock, delay=0
-    )
+    await follow_lock(hass, vehicle)
 
     assert read.await_count == expected_reads
-    assert account.get_vehicles.await_count == polls
 
 
 @pytest.mark.parametrize("appsync", [False, True], ids=["rest", "appsync"])
 @pytest.mark.parametrize("reply", ["empty", "hood_only"])
-async def test_followup_keeps_reading_after_a_reply_without_door_locks(
-    hass, setup_vehicles, appsync, reply
-):
+async def test_followup_keeps_reading_after_a_reply_without_door_locks(hass, appsync, reply):
     if appsync:
         status, getter, make = graphql_status, "graphql_get_vehicle_status", make_24mm_vehicle
         hood = {"hood": {"position": {"status": "close"}}}
@@ -134,16 +144,11 @@ async def test_followup_keeps_reading_after_a_reply_without_door_locks(
         vehicle.apply_graphql_status(status(True))
     else:
         vehicle._parse_vehicle_status(status(True))
-    account = await setup_vehicles([vehicle])
-    polls = account.get_vehicles.await_count
 
-    await refresh_after_command(
-        account.coordinator, vehicle.vin, RemoteRequestCommand.DoorLock, delay=0
-    )
+    await follow_lock(hass, vehicle)
 
     assert read.await_count == 3
     assert vehicle.doors_locked is False
-    assert account.get_vehicles.await_count == polls
 
 
 @pytest.mark.parametrize(
