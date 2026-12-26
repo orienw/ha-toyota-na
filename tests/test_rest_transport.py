@@ -4,6 +4,7 @@ import asyncio
 import json
 import types
 import unittest
+from datetime import timedelta
 from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import UUID
 
@@ -11,6 +12,8 @@ import aiohttp
 import pytest
 from aiohttp import web
 from aiohttp.test_utils import TestServer
+from ha_helpers import async_fire_time_changed
+from homeassistant.util import dt as dt_util
 
 from custom_components.toyota_na import client as client_module
 from custom_components.toyota_na import session as session_module
@@ -26,29 +29,24 @@ class Client(ToyotaOneClient):
         return {"AUTHORIZATION": "Bearer test-token"}
 
 
-# These start a local HTTP server, so they need sockets.
 @pytest.mark.usefixtures("socket_enabled")
-class RequestTimeoutTests(unittest.IsolatedAsyncioTestCase):
-    async def test_stalled_http_command_times_out_without_replaying(self):
-        calls = []
+async def test_stalled_http_command_times_out_without_replaying(hass):
+    calls = []
 
-        async def stall(request):
-            calls.append(request.method)
-            await asyncio.sleep(1)
-            return web.json_response({})
+    async def stall(request):
+        calls.append(request.method)
+        # Expire the real request deadline only once the server has received the POST.
+        async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=61))
+        return web.json_response({})
 
-        app = web.Application()
-        app.router.add_post("/command", stall)
-        async with TestServer(app) as server:
-            with patch.object(session_module, "HTTP_TIMEOUT", aiohttp.ClientTimeout(total=0.5)):
-                with self.assertRaises(TimeoutError):
-                    await client_module.ToyotaOneClient.api_request(
-                        Client(), "POST", str(server.make_url("/command")), json={}
-                    )
-        self.assertEqual(["POST"], calls)
+    app = web.Application()
+    app.router.add_post("/command", stall)
+    async with TestServer(app) as server:
+        with pytest.raises(TimeoutError):
+            await Client().api_request("POST", str(server.make_url("/command")), json={})
+    assert calls == ["POST"]
 
 
-@pytest.mark.usefixtures("socket_enabled")
 class RestTransportTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.response = AsyncMock()

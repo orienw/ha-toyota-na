@@ -187,25 +187,21 @@ async def test_unload_cancels_engine_followup(hass, setup_vehicles):
     assert unloaded
 
 
-async def test_stalled_engine_read_is_cancelled_at_the_followup_deadline(hass, setup_vehicles):
-    cancelled = asyncio.Event()
-
+async def test_stalled_engine_read_is_cancelled_at_the_followup_deadline(
+    hass, setup_vehicles, freezer
+):
     async def stall():
-        try:
-            await asyncio.Event().wait()
-        finally:
-            cancelled.set()
+        freezer.tick(timedelta(seconds=command_refresh.ENGINE_STATUS_TIMEOUT))
+        async_fire_time_changed(hass, dt_util.utcnow())
+        await asyncio.sleep(0)
+        pytest.fail("The engine read outlived its deadline")
 
     vehicle = make_vehicle(types.SimpleNamespace(remote_request_21mm=AsyncMock()))
     vehicle.poll_engine_status = AsyncMock(side_effect=stall)
     await setup_vehicles([vehicle])
-    with (
-        patch.object(command_refresh, "ENGINE_STATUS_INTERVAL", 0),
-        patch.object(command_refresh, "ENGINE_STATUS_TIMEOUT", 0.02),
-    ):
+    with patch.object(command_refresh, "ENGINE_STATUS_INTERVAL", 0):
         await press(hass, "Remote Stop")
         await hass.async_block_till_done(wait_background_tasks=True)
-    assert cancelled.is_set()
     vehicle.poll_engine_status.assert_awaited_once()
 
 
@@ -320,7 +316,7 @@ async def test_refresh_accepts_new_location_only_status_but_not_separate_telemet
 
 
 async def test_manual_refresh_stops_after_removal_or_reauth_and_times_out(
-    hass, setup_vehicles, monkeypatch
+    hass, setup_vehicles, freezer
 ):
     vehicle = FakeVehicle(set())
     account = await setup_vehicles([vehicle])
@@ -332,13 +328,14 @@ async def test_manual_refresh_stops_after_removal_or_reauth_and_times_out(
     coordinator.async_set_updated_data([vehicle])
 
     async def stall():
-        await asyncio.Event().wait()
+        freezer.tick(timedelta(seconds=46))  # Leave the last quarter of the minute for other reads.
+        async_fire_time_changed(hass, dt_util.utcnow())
+        await asyncio.sleep(0)
+        pytest.fail("The status read used up the time reserved for other readings")
 
     vehicle.poll_vehicle_status.side_effect = stall
     vehicle.read_after_refresh = AsyncMock()
-    monkeypatch.setattr(command_refresh, "REFRESH_TIMEOUT", 0.05)
-    async with asyncio.timeout(1):
-        await command_refresh.follow_vehicle_refresh(coordinator, vehicle, None, delay=0)
+    await command_refresh.follow_vehicle_refresh(coordinator, vehicle, None, delay=0)
     vehicle.poll_vehicle_status.assert_awaited_once()
     vehicle.read_after_refresh.assert_awaited_once()
 
@@ -349,11 +346,11 @@ async def test_manual_refresh_stops_after_removal_or_reauth_and_times_out(
     assert vehicle.poll_vehicle_status.await_count == 2
 
 
-async def test_manual_refresh_timeout_still_publishes_completed_reads(
-    hass, setup_vehicles, monkeypatch
-):
+async def test_manual_refresh_timeout_still_publishes_completed_reads(hass, setup_vehicles):
     async def stall(*args):
-        await asyncio.Event().wait()
+        async_fire_time_changed(hass, dt_util.utcnow() + timedelta(minutes=1))
+        await asyncio.sleep(0)
+        pytest.fail("The engine read outlived the refresh deadline")
 
     client = types.SimpleNamespace(
         get_vehicle_status_21mm=AsyncMock(return_value=payloads.rest_status(1)),
@@ -366,9 +363,7 @@ async def test_manual_refresh_timeout_still_publishes_completed_reads(
     account = await setup_vehicles([vehicle])
     sensor = entity_id(hass, "sensor", "TESTVIN.Odometer")
     assert hass.states.get(sensor).state == "12345"
-    monkeypatch.setattr(command_refresh, "REFRESH_TIMEOUT", 0.05)
-    async with asyncio.timeout(1):
-        await command_refresh.follow_vehicle_refresh(account.coordinator, vehicle, None, delay=0)
+    await command_refresh.follow_vehicle_refresh(account.coordinator, vehicle, None, delay=0)
     await hass.async_block_till_done()
     client.get_engine_status_21mm.assert_awaited_once()
     assert hass.states.get(sensor).state == "12346"

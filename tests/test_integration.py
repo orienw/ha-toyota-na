@@ -82,16 +82,14 @@ async def test_startup_retries_when_toyota_stops_answering(hass):
     entry.add_to_hass(hass)
 
     async def never_answers(*args):
-        await asyncio.Event().wait()
+        async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=FIRST_REFRESH_TIMEOUT))
+        await asyncio.sleep(0)
 
     with (
         patch("custom_components.toyota_na.ToyotaOneClient", FakeClient),
         patch("custom_components.toyota_na.ToyotaWebSocketHandler", FakeWebSocket),
     ):
-        with (
-            patch.object(FakeClient, "get_telemetry", never_answers, create=True),
-            patch("custom_components.toyota_na.FIRST_REFRESH_TIMEOUT", 0.01),
-        ):
+        with patch.object(FakeClient, "get_telemetry", never_answers, create=True):
             assert not await hass.config_entries.async_setup(entry.entry_id)
         assert entry.state is ConfigEntryState.SETUP_RETRY
         assert entry.reason == "Toyota took too long to respond."

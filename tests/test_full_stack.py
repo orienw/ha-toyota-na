@@ -6,6 +6,7 @@ so they catch the seams between those parts: sign-in recovery, reauthentication 
 
 import asyncio
 from datetime import timedelta
+from unittest.mock import patch
 
 import aiohttp
 import payloads
@@ -187,15 +188,27 @@ async def test_session_saved_when_a_poll_is_interrupted_during_token_refresh(
     async_fire_time_changed(hass, dt_util.utcnow() + timedelta(minutes=11))
     await asyncio.wait_for(issued.wait(), 1)
 
-    hass.loop.call_later(0.05, deliver.set)
-    if action == "reauth":
-        tokens = {**entry.data["tokens"], "refresh_token": "new-session"}
-        hass.config_entries.async_update_entry(entry, data={**entry.data, "tokens": tokens})
-        assert await hass.config_entries.async_unload(entry.entry_id)
-    elif action == "reload":
-        assert await hass.config_entries.async_reload(entry.entry_id)
-        assert entry.runtime_data.client.auth.get_tokens()["refresh_token"] == cloud.refresh_token
-    await hass.async_stop(force=True)
+    auth = entry.runtime_data.client.auth
+
+    async def finish_refresh():
+        # Hold the replacement token until the old session starts shutting down.
+        async with asyncio.timeout(1):
+            while not auth._stopping:
+                await asyncio.sleep(0)
+        deliver.set()
+
+    async with asyncio.TaskGroup() as group:
+        group.create_task(finish_refresh())
+        if action == "reauth":
+            tokens = {**entry.data["tokens"], "refresh_token": "new-session"}
+            hass.config_entries.async_update_entry(entry, data={**entry.data, "tokens": tokens})
+            assert await hass.config_entries.async_unload(entry.entry_id)
+        elif action == "reload":
+            assert await hass.config_entries.async_reload(entry.entry_id)
+            assert (
+                entry.runtime_data.client.auth.get_tokens()["refresh_token"] == cloud.refresh_token
+            )
+        await hass.async_stop(force=True)
 
     assert cloud.refreshes == 1
     assert entry.data["tokens"]["refresh_token"] == expected_token
@@ -205,19 +218,23 @@ async def test_session_saved_when_a_poll_is_interrupted_during_token_refresh(
 
 
 async def test_setup_timeout_during_a_token_refresh_keeps_the_session(
-    hass, toyota, pending_refresh, monkeypatch
+    hass, toyota, pending_refresh
 ):
     cloud, entry = await toyota([LEGACY_GAS])
     assert await hass.config_entries.async_unload(entry.entry_id)
     issued, deliver = pending_refresh
     cloud.revoke_access_token()
-    monkeypatch.setattr(toyota_na, "FIRST_REFRESH_TIMEOUT", 0.05)
-    hass.loop.call_later(0.2, deliver.set)
-
-    assert not await hass.config_entries.async_setup(entry.entry_id)
-    assert issued.is_set()
+    setup = hass.async_create_task(hass.config_entries.async_setup(entry.entry_id))
+    await asyncio.wait_for(issued.wait(), 1)
+    async_fire_time_changed(
+        hass, dt_util.utcnow() + timedelta(seconds=toyota_na.FIRST_REFRESH_TIMEOUT)
+    )
+    await asyncio.sleep(0)
+    assert not setup.done()
+    deliver.set()
+    assert not await setup
     assert entry.state is ConfigEntryState.SETUP_RETRY
-    monkeypatch.undo()
+    assert entry.data["tokens"]["refresh_token"] == cloud.refresh_token
     assert await hass.config_entries.async_reload(entry.entry_id)
 
     assert not reauth_started(hass)
@@ -289,16 +306,21 @@ async def test_followup_timeout_keeps_the_session(
     entry.runtime_data.client.auth._expires_at = 0
     if source == "engine":
         monkeypatch.setattr(command_refresh, "ENGINE_STATUS_INTERVAL", 0)
-        monkeypatch.setattr(command_refresh, "ENGINE_STATUS_TIMEOUT", 0.05)
-        await command_refresh.refresh_after_command(
+        followup = command_refresh.refresh_after_command(
             coordinator, vehicle.vin, RemoteRequestCommand.EngineStart
         )
     else:
-        monkeypatch.setattr(command_refresh, "REFRESH_TIMEOUT", 0.05)
-        await command_refresh.follow_vehicle_refresh(
+        followup = command_refresh.follow_vehicle_refresh(
             coordinator, vehicle, vehicle.status_observed_at, delay=0
         )
-    assert issued.is_set()
+
+    task = asyncio.create_task(followup)
+    await asyncio.wait_for(issued.wait(), 1)
+    # Cross both the per-read and overall deadlines while Toyota holds the reply.
+    now = hass.loop.time
+    with patch.object(hass.loop, "time", lambda: now() + 91):
+        async_fire_time_changed(hass, dt_util.utcnow())
+        await asyncio.wait_for(task, 1)
     await assert_session_survives_cancellation(hass, entry, cloud, deliver)
 
 
@@ -314,8 +336,9 @@ async def test_revoked_access_token_is_refreshed_and_live_updates_resume(hass, t
     # Toyota ends one subscription, then refuses the old token when it is started again.
     ended = cloud.subscriptions[vin]
     cloud.socket._put({"type": "complete", "id": ended})
-    for _ in range(20):
-        await hass.async_block_till_done()
+    async with asyncio.timeout(1):
+        while cloud.subscriptions[vin] == ended:
+            await asyncio.sleep(0)
 
     assert cloud.refreshes == 2
     assert cloud.subscriptions[vin] != ended
