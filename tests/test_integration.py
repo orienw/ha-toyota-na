@@ -4,15 +4,14 @@ import asyncio
 import logging
 from copy import deepcopy
 from datetime import timedelta
-from unittest.mock import ANY, AsyncMock, MagicMock, patch
+from unittest.mock import ANY, AsyncMock, patch
 
 import aiohttp
 import pytest
-from common import EMAIL, STATUS_24MM, FakeClient, FakeWebSocket, account_entry, set_up, settle
+from common import STATUS_24MM, FakeClient, FakeWebSocket, account_entry, set_up, settle
 from ha_helpers import async_fire_time_changed
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import UnitOfLength
-from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.service import async_get_all_descriptions
@@ -357,42 +356,6 @@ async def test_registered_actions_have_names_in_the_action_picker(hass, loaded):
     assert all(action["name"] and action["description"] for action in actions.values())
     assert actions["door_lock"]["name"] == "Lock doors"
     assert actions["refresh"]["name"] == "Refresh status"
-
-
-async def test_sign_in_with_a_one_time_code_creates_the_account(hass):
-    client = MagicMock()
-    client.auth.authorize = AsyncMock(side_effect=[{"otp": True}, "test-authorization"])
-    client.auth.request_tokens = AsyncMock()
-    client.auth.get_id_info = AsyncMock(return_value={"email": EMAIL})
-    client.auth.get_tokens = MagicMock(return_value={"access_token": "test-access"})
-
-    with (
-        patch("custom_components.toyota_na.config_flow.ToyotaOneClient", return_value=client),
-        patch("custom_components.toyota_na.async_setup_entry", AsyncMock(return_value=True)),
-        patch("custom_components.toyota_na.async_unload_entry", AsyncMock(return_value=True)),
-    ):
-        result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": "user"})
-        assert (result["type"], result["step_id"]) == (FlowResultType.FORM, "user")
-        result = await hass.config_entries.flow.async_configure(
-            result["flow_id"], {"username": EMAIL, "password": "test-password"}
-        )
-        assert (result["type"], result["step_id"]) == (FlowResultType.FORM, "otp")
-        result = await hass.config_entries.flow.async_configure(
-            result["flow_id"], {"code": "123456"}
-        )
-        await hass.async_block_till_done()
-        assert result["type"] is FlowResultType.CREATE_ENTRY
-        # Setup was stubbed, so unload with the stub before the real unload sees the entry.
-        assert await hass.config_entries.async_unload(result["result"].entry_id)
-
-    assert result["title"] == EMAIL
-    assert result["data"] == {
-        "tokens": {"access_token": "test-access"},
-        "email": EMAIL,
-        "username": EMAIL,
-    }
-    assert result["result"].unique_id == f"{DOMAIN}:{EMAIL}"
-    client.auth.request_tokens.assert_awaited_once_with("test-authorization")
 
 
 async def test_window_telemetry_option_reaches_discovery_and_reloads(hass, setup_vehicles):

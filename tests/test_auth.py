@@ -16,7 +16,7 @@ from urllib.parse import parse_qs, urlparse
 import aiohttp
 import jwt
 import pytest
-from common import FakeVehicle, account_entry
+from common import EMAIL, FakeVehicle, account_entry
 from ha_helpers import MockConfigEntry
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.data_entry_flow import FlowResultType
@@ -346,7 +346,7 @@ class TestAuthFlow:
         auth = types.SimpleNamespace(
             authorize=AsyncMock(),
             request_tokens=AsyncMock(),
-            get_id_info=AsyncMock(return_value={"email": "owner@example.com"}),
+            get_id_info=AsyncMock(return_value={"email": EMAIL}),
             get_tokens=lambda: {"access_token": "token"},
             otp_callbacks=None,
         )
@@ -422,45 +422,6 @@ class TestAuthFlow:
         await hass.async_block_till_done()
         assert result["type"] is FlowResultType.CREATE_ENTRY
 
-    async def test_connection_error_during_otp_lets_the_code_be_sent_again(self, hass, auth):
-        auth.authorize.side_effect = [
-            {"callbacks": []},
-            aiohttp.ClientConnectionError("network drop"),
-            "code",
-        ]
-        auth.otp_callbacks = {"callbacks": []}
-        result = await self.sign_in(hass)
-
-        result = await hass.config_entries.flow.async_configure(
-            result["flow_id"], {"code": "123456"}
-        )
-
-        assert (result["step_id"], result["errors"]) == ("otp", {"base": "cannot_connect"})
-        result = await hass.config_entries.flow.async_configure(
-            result["flow_id"], {"code": "123456"}
-        )
-        await hass.async_block_till_done()
-        assert result["type"] is FlowResultType.CREATE_ENTRY
-
-    async def test_server_error_that_ends_the_otp_session_returns_to_credentials(self, hass, auth):
-        def authorize(username, password, otp=None):
-            if otp is None:
-                auth.otp_callbacks = {"callbacks": []}
-                return auth.otp_callbacks
-            auth.otp_callbacks = None
-            raise aiohttp.ClientResponseError(MagicMock(), (), status=503)
-
-        auth.authorize.side_effect = authorize
-        result = await self.sign_in(hass)
-        assert result["step_id"] == "otp"
-
-        result = await hass.config_entries.flow.async_configure(
-            result["flow_id"], {"code": "123456"}
-        )
-
-        assert (result["step_id"], result["errors"]) == ("user", {"base": "cannot_connect"})
-        auth.request_tokens.assert_not_awaited()
-
     @pytest.mark.parametrize(
         ("after_code", "authorize", "tokens", "expected"),
         [
@@ -480,6 +441,8 @@ class TestAuthFlow:
             ([PASSWORD_PROMPT, REFUSED], [], [], ("user", "not_logged_in")),
             ([REFUSED], [], [], ("user", "otp_expired")),
             ([(200, None)], [], [], ("user", "cannot_connect")),
+            ([(503, None)], [], [], ("user", "cannot_connect")),
+            ([aiohttp.ClientConnectionError("network drop")], [], [], ("otp", "cannot_connect")),
             ([TimeoutError()], [], [], ("otp", "cannot_connect")),
             ([CODE_PROMPT], [], [], ("otp", "otp_not_logged_in")),
         ],
@@ -495,6 +458,8 @@ class TestAuthFlow:
             "password after the code refused",
             "code refused",
             "code answered with a web page",
+            "code answered with HTTP 503",
+            "connection dropped before the code was answered",
             "code timed out",
             "code asked for again",
         ],
@@ -542,6 +507,24 @@ class TestAuthFlow:
         assert "password" not in result["data"]
         auth.authorize.assert_awaited_once_with("owner", "password")
         auth.request_tokens.assert_awaited_once_with("authorization-code")
+
+    async def test_sign_in_with_a_one_time_code_creates_the_account(self, hass, auth):
+        auth.authorize.side_effect = [{"callbacks": []}, "test-authorization"]
+        result = await self.sign_in(hass)
+        assert (result["type"], result["step_id"]) == (FlowResultType.FORM, "otp")
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {"code": "123456"}
+        )
+        await hass.async_block_till_done()
+        assert result["type"] is FlowResultType.CREATE_ENTRY
+        assert result["title"] == EMAIL
+        assert result["data"] == {
+            "tokens": {"access_token": "token"},
+            "email": EMAIL,
+            "username": "owner",
+        }
+        assert result["result"].unique_id == f"{DOMAIN}:{EMAIL}"
+        auth.request_tokens.assert_awaited_once_with("test-authorization")
 
     async def test_otp_can_be_retried_before_finishing_login(self, hass, auth, caplog):
         auth.authorize.side_effect = [{"callbacks": []}, LoginError(), "code"]
