@@ -48,8 +48,8 @@ from .websocket_handler import ToyotaWebSocketHandler
 _LOGGER = logging.getLogger(__name__)
 SHUTDOWN_REFRESH_TIMEOUT = 5
 # Home Assistant cancels a startup that takes 5 minutes and never retries the entry. The token
-# refresh before the first read can use one of them.
-FIRST_REFRESH_TIMEOUT = 180
+# refreshes before the first read and after its timeout can use one minute each.
+FIRST_REFRESH_TIMEOUT = 150
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 PLATFORMS = [
     "binary_sensor",
@@ -488,6 +488,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ToyotaConfigEntry) -> bo
 
         await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     except Exception:
+        # Retrying with a token Toyota is already replacing would end the session.
+        await client.auth.stop_refreshes()
         coordinator.cancel_background_tasks()
         if ws_handler is not None:
             try:

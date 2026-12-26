@@ -103,8 +103,8 @@ async def test_startup_retries_when_toyota_stops_answering(hass):
         assert await hass.config_entries.async_unload(entry.entry_id)
 
 
-def test_startup_limit_leaves_room_for_the_token_refresh():
-    assert HTTP_TIMEOUT.total + FIRST_REFRESH_TIMEOUT < SLOW_SETUP_MAX_WAIT
+def test_startup_limit_leaves_room_for_two_token_refreshes():
+    assert 2 * HTTP_TIMEOUT.total + FIRST_REFRESH_TIMEOUT < SLOW_SETUP_MAX_WAIT
 
 
 async def test_pushed_status_updates_entities(hass, loaded):

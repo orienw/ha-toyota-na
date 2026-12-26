@@ -12,6 +12,7 @@ import payloads
 import pytest
 from common import entity_id
 from ha_helpers import async_fire_time_changed
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import Context
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import config_validation as cv
@@ -200,6 +201,27 @@ async def test_session_saved_when_a_poll_is_interrupted_during_token_refresh(
     [saved] = hass_storage["core.config_entries"]["data"]["entries"]
     assert saved["entry_id"] == entry.entry_id
     assert saved["data"]["tokens"] == entry.data["tokens"]
+
+
+async def test_setup_timeout_during_a_token_refresh_keeps_the_session(
+    hass, toyota, pending_refresh, monkeypatch
+):
+    cloud, entry = await toyota([LEGACY_GAS])
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    issued, deliver = pending_refresh
+    cloud.revoke_access_token()
+    monkeypatch.setattr(toyota_na, "FIRST_REFRESH_TIMEOUT", 0.05)
+    hass.loop.call_later(0.2, deliver.set)
+
+    assert not await hass.config_entries.async_setup(entry.entry_id)
+    assert issued.is_set()
+    assert entry.state is ConfigEntryState.SETUP_RETRY
+    monkeypatch.undo()
+    assert await hass.config_entries.async_reload(entry.entry_id)
+
+    assert not reauth_started(hass)
+    assert cloud.refreshes == 1
+    assert entry.data["tokens"]["refresh_token"] == cloud.refresh_token
 
 
 async def assert_session_survives_cancellation(hass, entry, cloud, deliver):
