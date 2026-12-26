@@ -78,7 +78,7 @@ def vehicle_entry(generation: str, electric: bool, *, capabilities: bool = True)
         "vin": vin(generation, electric),
         "generation": generation,
         "brand": "T",
-        "region": "US",
+        "region": "CA",
         "modelYear": "2025",
         "modelName": "TEST",
         "remoteSubscriptionStatus": "ACTIVE",

@@ -16,15 +16,16 @@ from custom_components.toyota_na.client import ToyotaOneClient
 # Generated per request.
 VOLATILE_HEADERS = {"x-correlationid", "x-correlation-id"}
 
+# These differ from the client's own defaults, so a dropped argument shows.
 ARGUMENTS = {
     "vin": "VIN0000000000TEST",
-    "generation": "21MM",
-    "region": "US",
+    "generation": "GR86",
+    "region": "CA",
     "brand": "L",
     "command": "door-lock",
     "value": 1,
     "guid": "guid",
-    "backdoor_type": "hatch",
+    "backdoor_type": "trunk",
     "settings": {"acOperations": []},
 }
 
@@ -123,8 +124,16 @@ def device_timezone(monkeypatch):
     monkeypatch.setattr(time, "tzname", ("PST", "PDT"))
 
 
+async def shared_headers() -> dict:
+    """Return the headers of a request that takes no arguments."""
+    session = RecordingSession()
+    await ToyotaOneClient(Auth(), session=session).get_user_vehicle_list()
+    return session.requests[0]["headers"]
+
+
 @pytest.mark.parametrize("name", METHODS)
 async def test_client_request(name, snapshot):
+    """Record each request, leaving out headers every REST request shares."""
     session = RecordingSession()
     method = getattr(ToyotaOneClient(Auth(), session=session), name)
     parameters = inspect.signature(method).parameters
@@ -140,4 +149,12 @@ async def test_client_request(name, snapshot):
         outcome = "returned"
     except Exception as err:
         outcome = f"raised {type(err).__name__}: {err}"
+    shared = await shared_headers()
+    for request in session.requests if name != "get_user_vehicle_list" else ():
+        if shared.keys() <= request["headers"].keys():
+            request["other headers"] = {
+                key: value
+                for key, value in request.pop("headers").items()
+                if value != shared.get(key)
+            }
     assert {"outcome": outcome, "requests": session.requests} == snapshot
