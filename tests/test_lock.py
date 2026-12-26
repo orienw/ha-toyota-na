@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock
 import pytest
 from common import entity_id, get_entity, make_24mm_vehicle
 from ha_helpers import async_fire_time_changed
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.util import dt as dt_util
 
 from custom_components.toyota_na import lock as lock_module
@@ -118,6 +119,21 @@ async def test_older_followup_does_not_clear_newer_command_progress(
     await finish_lock_reads(hass, freezer)
     assert hass.states.get(lock_id).state == ("unlocked" if services[-1] == "lock" else "locked")
     assert get_entity(hass, lock_id)._requested_command is None
+
+
+@pytest.mark.parametrize("second", ["lock", "unlock"])
+async def test_refused_second_command_keeps_the_first_ones_progress(
+    hass, lock_control, freezer, second
+):
+    vehicle, _, lock_id = lock_control
+    await hass.services.async_call("lock", "lock", {"entity_id": lock_id}, blocking=True)
+    vehicle._client.remote_request_24mm.side_effect = RuntimeError("Request in progress")
+    with pytest.raises(HomeAssistantError):
+        await hass.services.async_call("lock", second, {"entity_id": lock_id}, blocking=True)
+    assert hass.states.get(lock_id).state == "locking"
+
+    await finish_lock_reads(hass, freezer)
+    assert hass.states.get(lock_id).state == "unlocked"
 
 
 async def test_failed_followup_clears_command_progress(hass, lock_control, freezer, monkeypatch):

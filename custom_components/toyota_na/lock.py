@@ -68,8 +68,13 @@ class ToyotaLock(ToyotaNABaseEntity, LockEntity):
     ):
         super().__init__(*args)
         self._config_entry = config_entry
-        self._requested_command: str | None = None
+        # Commands still in progress by ID, oldest first.
+        self._commands: dict[int, str] = {}
         self._command_id = 0
+
+    @property
+    def _requested_command(self) -> str | None:
+        return next(reversed(self._commands.values()), None)
 
     @property
     def icon(self):
@@ -103,15 +108,14 @@ class ToyotaLock(ToyotaNABaseEntity, LockEntity):
         if self.vehicle is not None:
             self._command_id += 1
             command_id = self._command_id
-            self._requested_command = command
+            self._commands[command_id] = command
             self.async_write_ha_state()
             try:
                 with translate_service_errors(self.coordinator):
                     await self.vehicle.send_command(COMMAND_MAP[command])
             except Exception, asyncio.CancelledError:
-                if command_id == self._command_id:
-                    self._requested_command = None
-                    self.async_write_ha_state()
+                self._commands.pop(command_id, None)
+                self.async_write_ha_state()
                 raise
             record_vehicle_wake(self.hass, self._config_entry, self.vin)
             self.coordinator.schedule_background_task(self._background_refresh(command_id, command))
@@ -125,9 +129,10 @@ class ToyotaLock(ToyotaNABaseEntity, LockEntity):
         except Exception as err:
             _LOGGER.debug("Post-command refresh failed: %s", err)
         finally:
-            if command_id == self._command_id:
-                self._requested_command = None
-                self.async_write_ha_state()
+            self._commands = {
+                key: value for key, value in self._commands.items() if key > command_id
+            }
+            self.async_write_ha_state()
 
     @property
     def available(self):
