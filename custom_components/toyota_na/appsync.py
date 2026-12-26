@@ -481,24 +481,14 @@ async def _run_appsync_operation(self, vin, submit, region, *, fail_on_unknown=F
         self._remote_locks = {}
     lock = self._remote_locks.setdefault(vin, asyncio.Lock())
     async with lock:
-        return await _execute_appsync_operation(
-            self,
-            vin,
-            submit,
-            region,
-            fail_on_unknown=fail_on_unknown,
-        )
-
-
-async def _execute_appsync_operation(self, vin, submit, region, *, fail_on_unknown=False):
-    token = await self.auth.get_access_token()
-    try:
-        return await _appsync_operation(self, token, vin, submit, region, fail_on_unknown)
-    except _TokenRejected:
-        # Nothing has been sent yet, so try once more with a refreshed token.
-        await self.auth.check_tokens(rejected_token=token)
         token = await self.auth.get_access_token()
-        return await _appsync_operation(self, token, vin, submit, region, fail_on_unknown)
+        try:
+            return await _appsync_operation(self, token, vin, submit, region, fail_on_unknown)
+        except _TokenRejected:
+            # Nothing has been sent yet, so try once more with a refreshed token.
+            await self.auth.check_tokens(rejected_token=token)
+            token = await self.auth.get_access_token()
+            return await _appsync_operation(self, token, vin, submit, region, fail_on_unknown)
 
 
 async def _appsync_operation(self, token, vin, submit, region, fail_on_unknown):

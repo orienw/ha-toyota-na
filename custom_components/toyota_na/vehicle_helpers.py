@@ -79,11 +79,6 @@ def app_int(value: Any) -> int | None:
     return int(value) if type(value) is float and value.is_integer() else None
 
 
-def normalize_remote_display(value: Any) -> int | None:
-    """Return Toyota's remote activation state."""
-    return app_int(value)
-
-
 def is_electric_vehicle(vehicle: Mapping[str, Any]) -> bool:
     """Normalize electric-vehicle markers returned by different generations."""
     fuel_type = vehicle.get("fuelType")

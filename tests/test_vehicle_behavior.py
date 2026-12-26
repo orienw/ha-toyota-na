@@ -23,8 +23,8 @@ from custom_components.toyota_na.vehicle import (
 )
 from custom_components.toyota_na.vehicle_discovery import get_vehicles
 from custom_components.toyota_na.vehicle_helpers import (
+    app_int,
     has_remote_subscription,
-    normalize_remote_display,
 )
 from custom_components.toyota_na.wake_policy import (
     CONF_WAKE_INTERVAL,
@@ -125,7 +125,7 @@ class VehicleMetadataTests(unittest.TestCase):
             ([7], None),
         ):
             with self.subTest(value=value):
-                self.assertEqual(normalize_remote_display(value), expected)
+                self.assertEqual(app_int(value), expected)
 
 
 class VehicleCommandTests(unittest.IsolatedAsyncioTestCase):
@@ -2208,7 +2208,6 @@ class ClientMetadataTests(unittest.IsolatedAsyncioTestCase):
         vehicle = vehicles[0]
         self.assertEqual(vehicle.generation, ApiVehicleGeneration.MM21)
         self.assertEqual(vehicle.api_generation, "21MM")
-        self.assertEqual(vehicle.endpoint_generation, "17CYPLUS")
         self.assertEqual(vehicle.brand, "L")
         self.assertEqual(vehicle.backdoor_type, "trunk")
         self.assertTrue(vehicle.subscribed)

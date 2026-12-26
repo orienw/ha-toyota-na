@@ -117,7 +117,7 @@ async def test_26bev_discovery_routes_poll_commands_refresh_and_push(hass, setup
     )
     (vehicle,) = await get_vehicles(client)
     assert vehicle.api_generation == "26BEV"
-    assert vehicle.endpoint_generation == "17CYPLUS"
+    client.get_telemetry.assert_awaited_once_with("SYNTHETIC26BEV", "CA", "17CYPLUS")
     client.graphql_get_vehicle_status.assert_awaited_once_with("SYNTHETIC26BEV", "hatch", "CA")
     await vehicle.send_command(RemoteRequestCommand.EngineStart)
     client.remote_request_24mm.assert_awaited_once_with("SYNTHETIC26BEV", "engine-start", "CA")
@@ -293,8 +293,8 @@ def test_subscription_changes_preserve_last_known_vehicle_observations():
     vehicle.features[VehicleFeatures.ChargeLevel] = Measurement(62, "%")
     vehicle.update_metadata(
         has_remote_subscription=False,
-        remote_capabilities=vehicle.remote_capabilities,
-        extended_capabilities=vehicle.extended_capabilities,
+        remote_capabilities=vehicle._remote_capabilities,
+        extended_capabilities=vehicle._extended_capabilities,
         backdoor_type=vehicle.backdoor_type,
     )
     assert vehicle.features[VehicleFeatures.ChargeLevel].value == 62
@@ -338,7 +338,7 @@ async def test_services_enforce_live_feature_and_charging_state(hass, setup_vehi
 
 def test_reported_stolen_turns_off_commands_and_setting_writes(subtests):
     vehicle = make_24mm_vehicle()
-    vehicle._extended_capabilities = {**vehicle.extended_capabilities, "climateCapable": True}
+    vehicle._extended_capabilities = {**vehicle._extended_capabilities, "climateCapable": True}
     vehicle._charge_settings["schedules"] = []
     field = next(iter(CHARGE_SETTINGS))
     for remote_display, offered in (

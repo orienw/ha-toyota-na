@@ -58,7 +58,7 @@ SHOWN = local_climate_schedule(SCHEDULE, ZONE)
 def make_schedule_vehicle(client):
     vehicle = make_vehicle(client)
     vehicle._has_electric = True
-    vehicle._extended_capabilities = {**vehicle.extended_capabilities, "climateCapable": True}
+    vehicle._extended_capabilities = {**vehicle._extended_capabilities, "climateCapable": True}
     return vehicle
 
 
@@ -934,8 +934,8 @@ class TestClimateSchedules:
         reads = cloud.get_climate_schedules.await_count
         vehicle.update_metadata(
             has_remote_subscription=vehicle.subscribed,
-            remote_capabilities=vehicle.remote_capabilities,
-            extended_capabilities=vehicle.extended_capabilities,
+            remote_capabilities=vehicle._remote_capabilities,
+            extended_capabilities=vehicle._extended_capabilities,
             backdoor_type=vehicle.backdoor_type,
         )
         await asyncio.wait_for(vehicle.update_climate_schedules(), 1)

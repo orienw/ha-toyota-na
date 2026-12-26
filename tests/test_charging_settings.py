@@ -426,8 +426,8 @@ async def test_older_or_partial_settings_cannot_erase_newer_choices():
     assert len(charge_options(vehicle.charge_settings, "targetLimit")) == 3
     vehicle.update_metadata(
         has_remote_subscription=vehicle.subscribed,
-        remote_capabilities=vehicle.remote_capabilities,
-        extended_capabilities=vehicle.extended_capabilities,
+        remote_capabilities=vehicle._remote_capabilities,
+        extended_capabilities=vehicle._extended_capabilities,
         backdoor_type=vehicle.backdoor_type,
     )
     assert len(charge_options(vehicle.charge_settings, "targetLimit")) == 3
@@ -495,7 +495,7 @@ async def test_setting_mutations_wait_for_callback_after_subscription(
 
 
 async def test_commands_for_one_vehicle_are_serialized():
-    client = types.SimpleNamespace()
+    client = types.SimpleNamespace(auth=_Auth())
     active = 0
     peak = 0
 
@@ -506,7 +506,7 @@ async def test_commands_for_one_vehicle_are_serialized():
         await asyncio.sleep(0)
         active -= 1
 
-    with patch.object(appsync_module, "_execute_appsync_operation", side_effect=execute):
+    with patch.object(appsync_module, "_appsync_operation", side_effect=execute):
         await asyncio.gather(
             *(
                 appsync_module._run_appsync_operation(client, "TESTVIN", None, "CA")

@@ -76,8 +76,8 @@ class VehicleHealthReadTests(unittest.IsolatedAsyncioTestCase):
             await vehicle.update_health()
         vehicle.update_metadata(
             has_remote_subscription=vehicle.subscribed,
-            remote_capabilities=vehicle.remote_capabilities,
-            extended_capabilities=vehicle.extended_capabilities,
+            remote_capabilities=vehicle._remote_capabilities,
+            extended_capabilities=vehicle._extended_capabilities,
             backdoor_type=vehicle.backdoor_type,
         )
         for now, reads in ((4599.0, 1), (4600.0, 2)):

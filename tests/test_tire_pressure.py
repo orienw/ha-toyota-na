@@ -96,8 +96,8 @@ class TirePressureTests(unittest.IsolatedAsyncioTestCase):
                 vehicle._parse_tire_pressure(TIRES)
                 vehicle.update_metadata(
                     has_remote_subscription=vehicle.subscribed,
-                    remote_capabilities=vehicle.remote_capabilities,
-                    extended_capabilities=vehicle.extended_capabilities,
+                    remote_capabilities=vehicle._remote_capabilities,
+                    extended_capabilities=vehicle._extended_capabilities,
                     backdoor_type=vehicle.backdoor_type,
                 )
                 for payload in (

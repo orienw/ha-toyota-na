@@ -151,7 +151,6 @@ _LEGACY_COMMAND_MAP = {
     RemoteRequestCommand.EngineStop: "RES",
     RemoteRequestCommand.HazardsOn: "HZ",
     RemoteRequestCommand.HazardsOff: "HZ",
-    RemoteRequestCommand.Refresh: "refresh",
 }
 
 _LEGACY_COMMAND_VALUE_MAP = {
@@ -171,7 +170,6 @@ _MODERN_COMMAND_MAP = {
     RemoteRequestCommand.HazardsOn: "hazard-on",
     RemoteRequestCommand.HazardsOff: "hazard-off",
     RemoteRequestCommand.VehicleFinder: "find-vehicle",
-    RemoteRequestCommand.Refresh: "refresh",
     RemoteRequestCommand.ExtendRuntime: "add-runtime",
 }
 
@@ -268,9 +266,6 @@ class ToyotaVehicle:
             "vehicleFinder",
         ),
     }
-    _COMMANDS_REQUIRING_EXPLICIT_CAPABILITY = {
-        RemoteRequestCommand.VehicleFinder,
-    }
 
     _vehicle_status_category_map = {
         "Driver Side Door": VehicleFeatures.FrontDriverDoor,
@@ -281,11 +276,6 @@ class ToyotaVehicle:
         "Driver Side Rear Window": VehicleFeatures.RearDriverWindow,
         "Passenger Side Rear Door": VehicleFeatures.RearPassengerDoor,
         "Passenger Side Rear Window": VehicleFeatures.RearPassengerWindow,
-        "Other Hatch": VehicleFeatures.Trunk,
-        "Other Trunk": VehicleFeatures.Trunk,
-        "Other Tailgate": VehicleFeatures.Trunk,
-        "Other Moonroof": VehicleFeatures.Moonroof,
-        "Other Hood": VehicleFeatures.Hood,
         "Other Back window": VehicleFeatures.GlassHatch,
         "Other Glass Hatch": VehicleFeatures.GlassHatch,
     }
@@ -405,7 +395,8 @@ class ToyotaVehicle:
         self._health: dict = {}
         self._health_read_at: dict[str, float] = {}
         self._tire_pressure: dict | None = None
-        self._notifications = None
+        # This vehicle's items from Toyota's notification history, None until read.
+        self.notifications: list | None = None
         self._feature_timestamps: dict[tuple, datetime] = {}
         self._status_openings: set[VehicleFeatures] = set()
         self._pushed_status: dict | None = None
@@ -474,10 +465,6 @@ class ToyotaVehicle:
         return self._generation
 
     @property
-    def endpoint_generation(self) -> str:
-        return self._transport.endpoint_generation
-
-    @property
     def model_name(self) -> str:
         return self._model_name
 
@@ -508,14 +495,6 @@ class ToyotaVehicle:
     @property
     def backdoor_type(self) -> str | None:
         return self._backdoor_type
-
-    @property
-    def remote_capabilities(self) -> dict:
-        return self._remote_capabilities
-
-    @property
-    def extended_capabilities(self) -> dict:
-        return self._extended_capabilities
 
     @property
     def remote_display(self) -> int | None:
@@ -765,7 +744,7 @@ class ToyotaVehicle:
 
     async def _read_telemetry(self) -> bool:
         telemetry = await self._client.get_telemetry(
-            self.vin, self.region, self.endpoint_generation
+            self.vin, self.region, self._transport.endpoint_generation
         )
         if not telemetry:
             return False
@@ -1005,10 +984,10 @@ class ToyotaVehicle:
 
     def _store_opening(
         self, feature, closed, locked, observed_at=None, *, from_status=False
-    ) -> bool:
+    ) -> None:
         """Merge known opening state without converting missing values to false."""
         if closed is None and locked is None:
-            return False
+            return
         current = self._features.get(feature)
         current_closed = current.closed if isinstance(current, Opening) else None
         current_locked = current.locked if isinstance(current, Opening) else None
@@ -1028,9 +1007,8 @@ class ToyotaVehicle:
             merged_locked = current_locked
 
         if merged_closed is None and merged_locked is None:
-            return False
+            return
         self._features[feature] = Opening(closed=merged_closed, locked=merged_locked)
-        return True
 
     def _store_numeric(
         self, feature, value, unit="", observed_at=None, *, clear_if_none=False
@@ -1130,43 +1108,33 @@ class ToyotaVehicle:
             ):
                 self._store_numeric(feature, None, observed_at=observed_at, clear_if_none=True)
 
-    def _store_location(self, feature, latitude, longitude, observed_at=None) -> bool:
+    def _store_location(self, feature, latitude, longitude, observed_at=None) -> None:
         """Store a location unless a newer observation already exists."""
         if latitude is None or longitude is None:
-            return False
+            return
         if not self._accept_observation((feature, "location"), observed_at):
-            return False
+            return
         self._features[feature] = Location(latitude, longitude)
-        return True
 
-    def _store_remote_start(
-        self,
-        running,
-        observed_at=None,
-        *,
-        start_time=None,
-        stop_time=None,
-        timer=None,
-    ) -> bool:
+    def _store_remote_start(self, running, observed_at, *, start_time, stop_time) -> None:
         """Store engine state unless a newer observation already exists."""
-        running = normalize_engine_state(running)
         if running is None:
-            return False
+            return
         if not self._accept_observation(
             (VehicleFeatures.RemoteStartStatus, "running"), observed_at
         ):
-            return False
+            return
         if not running:
             # A later start must qualify for runtime extension on its own.
             self._engine_details.clear()
-        if timer is None and start_time is not None and stop_time is not None:
+        timer = None
+        if start_time is not None and stop_time is not None:
             timer = (stop_time - start_time).total_seconds() / 60
         self._features[VehicleFeatures.RemoteStartStatus] = RemoteStart(
             on=running,
             timer=timer,
             start_time=start_time,
         )
-        return True
 
     def _parse_engine_status(self, engine_status: dict) -> None:
         if not engine_status or "status" not in engine_status:
@@ -1732,15 +1700,6 @@ class ToyotaVehicle:
         """Toyota's latest vehicle health responses, kept between polls."""
         return self._health
 
-    @property
-    def notifications(self):
-        """This vehicle's items from Toyota's notification history, None until read."""
-        return self._notifications
-
-    @notifications.setter
-    def notifications(self, items) -> None:
-        self._notifications = items
-
     async def update_health(self) -> None:
         """Read vehicle health behind the app's feature gates.
 
@@ -2125,7 +2084,7 @@ class ToyotaVehicle:
             keys,
         )
         if (
-            command in self._COMMANDS_REQUIRING_EXPLICIT_CAPABILITY
+            command == RemoteRequestCommand.VehicleFinder
             or self._transport.explicit_command_capabilities
         ):
             return supported is True
@@ -2134,7 +2093,3 @@ class ToyotaVehicle:
     @property
     def vin(self) -> str:
         return self._vin
-
-    def __repr__(self) -> str:
-        lines = "".join(f"       {key}={value}\n" for key, value in self._features.items())
-        return f"{self.__class__.__name__}(\n    features=(\n{lines}  )\n)"

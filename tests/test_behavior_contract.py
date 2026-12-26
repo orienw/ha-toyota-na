@@ -132,7 +132,6 @@ def readings(vehicle) -> list[str]:
             "subscribed",
             "electric",
             "uses_appsync",
-            "endpoint_generation",
         )
     ]
     return sorted(lines)
