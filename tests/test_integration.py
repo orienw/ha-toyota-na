@@ -339,6 +339,28 @@ async def test_failed_polls_keep_tracebacks_at_debug(hass, setup_vehicles, caplo
     assert all(record.exc_info and record.exc_info[1] is error for record in tracebacks)
 
 
+async def test_request_timeouts_are_named_in_the_log(hass, loaded, caplog):
+    entry, client, _ = loaded
+    client.graphql_refresh_status.side_effect = TimeoutError()
+    with patch("custom_components.toyota_na.automatic_wake_due", return_value=True):
+        await entry.runtime_data.coordinator.async_refresh()
+    assert "Vehicle refresh failed (TimeoutError)" in caplog.text
+
+    client.get_user_vehicle_list.side_effect = TimeoutError()
+    await entry.runtime_data.coordinator.async_refresh()
+    assert "Error fetching toyota_na data: TimeoutError" in caplog.text
+
+
+async def test_token_refresh_timeout_at_startup_is_named(hass):
+    entry = account_entry()
+    entry.add_to_hass(hass)
+    with patch("custom_components.toyota_na.ToyotaOneAuth.check_tokens", side_effect=TimeoutError):
+        assert not await hass.config_entries.async_setup(entry.entry_id)
+    assert entry.state is ConfigEntryState.SETUP_RETRY
+    assert entry.reason == "TimeoutError"
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
 async def test_service_finds_the_vehicle_through_its_device(hass, loaded):
     entry, client, _ = loaded
     device_id = er.async_get(hass).async_get(LOCK).device_id

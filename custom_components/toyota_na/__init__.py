@@ -239,7 +239,8 @@ class ToyotaCoordinator(DataUpdateCoordinator[list[ToyotaVehicle]]):
                         raise
                     except Exception as e:
                         _LOGGER.warning(
-                            "Vehicle refresh failed (%s), continuing without refresh", e
+                            "Vehicle refresh failed (%s), continuing without refresh",
+                            str(e) or type(e).__name__,
                         )
         except AuthError as e:
             self.reauth_required = True
@@ -259,7 +260,8 @@ class ToyotaCoordinator(DataUpdateCoordinator[list[ToyotaVehicle]]):
             if changed:
                 # Repeated failed polls don't normally notify coordinator listeners.
                 self.hass.loop.call_soon(self.async_update_listeners)
-            raise UpdateFailed(e) from e
+            # A request timeout has no text of its own.
+            raise UpdateFailed(str(e) or type(e).__name__) from e
 
         # A WebSocket or command can start reauthentication while this poll is in flight.
         if self.reauth_required:
@@ -438,7 +440,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ToyotaConfigEntry) -> bo
         _LOGGER.exception(e)
         raise ConfigEntryAuthFailed(e) from e
     except (aiohttp.ClientError, TimeoutError) as e:
-        raise ConfigEntryNotReady(e) from e
+        raise ConfigEntryNotReady(str(e) or type(e).__name__) from e
 
     # Notifications Toyota dates before setup are history, not new events.
     started = datetime.now(UTC)
