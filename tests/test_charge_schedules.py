@@ -4,11 +4,12 @@ import types
 from contextlib import contextmanager
 from copy import deepcopy
 from datetime import datetime, time
+from itertools import product
 from unittest.mock import AsyncMock, patch
 
 import pytest
 import voluptuous as vol
-from appsync_doubles import Auth, CallbackWebSocket, WebSocket, WebSocketSession
+from appsync_doubles import Auth, CallbackWebSocket, WebSocketSession
 from common import entity_id, make_17cy_vehicle, make_24mm_vehicle, set_up
 from ha_helpers import MockConfigEntry, async_capture_events
 from homeassistant.const import EVENT_STATE_CHANGED
@@ -721,67 +722,51 @@ async def test_older_or_missing_schedule_payload_and_subscription_loss_preserve_
 
 @pytest.mark.parametrize("method", ["POST", "PUT", "DELETE"])
 @pytest.mark.parametrize("generation", ["24MM", "26BEV"])
-@pytest.mark.parametrize(
-    "identifiers",
-    [
+async def test_routed_schedule_writes_wait_for_their_own_callback(generation, method, subtests):
+    body = {"enabled": True, "startTime": "23:00", "endTime": "07:00", "daysOfTheWeek": ["Monday"]}
+    endpoint = "https://onecdn.telematicsct.com/v1/remote/route/charging"
+    if method != "POST":
+        body["settingId"] = 3
+    if method == "DELETE":
+        endpoint += "/3"
+
+    responses = (
         {"appRequestNo": 42},
         {"correlationId": "42"},
         {"appRequestNo": 42, "correlationId": "other"},
-    ],
-)
-@pytest.mark.parametrize("fields", [{}, {"appRequestNo": None}, {"appRequestNo": "42"}])
-async def test_schedule_writes_match_response_ids_when_callbacks_include_them(
-    generation, method, identifiers, fields
-):
-    callback = {"vin": "TESTVIN24", "status": "COMPLETED", **fields}
-    websocket = CallbackWebSocket(
-        [
-            {"vin": "OTHER", "status": "COMPLETED", **fields},
-            {"vin": "TESTVIN24", "appRequestNo": 41, "status": "COMPLETED"},
-            {"vin": "TESTVIN24", "appRequestNo": 41, "status": "ERROR"},
-            callback,
-        ]
     )
-    client = types.SimpleNamespace(
-        auth=Auth(),
-        api_request=AsyncMock(return_value={"returnCode": "ONE-RES-10000", **identifiers}),
-    )
-    body = {key: value for key, value in SCHEDULE.items() if method != "POST" or key != "settingId"}
-    with patch.object(
-        client_module.aiohttp, "ClientSession", return_value=WebSocketSession(websocket)
-    ):
-        result = await client_module.ToyotaOneClient.save_charge_schedule(
-            client, "TESTVIN24", generation, body, delete=method == "DELETE"
-        )
-    assert result == callback
-    assert websocket.callbacks == []
-    client.api_request.assert_awaited_once()
-    assert client.api_request.call_args.args[0] == method
+    callbacks = ({}, {"appRequestNo": None}, {"appRequestNo": "42"})
+    for identifiers, fields in product(responses, callbacks):
+        with subtests.test(response=identifiers, callback=fields):
+            callback = {"vin": "TESTVIN24", "status": "COMPLETED", **fields}
+            pending = [
+                {**callback, "vin": "OTHER"},
+                {**callback, "appRequestNo": 41},
+                {**callback, "appRequestNo": 41, "status": "ERROR"},
+                callback,
+            ]
+            websocket = CallbackWebSocket(pending)
+            client = client_module.ToyotaOneClient(Auth(), WebSocketSession(websocket))
 
+            async def submit(*args, **kwargs):
+                assert websocket.stage == 2  # Both acknowledgements arrived before the write.
+                assert websocket.callbacks == pending
+                return {"returnCode": "ONE-RES-10000", **identifiers}
 
-async def test_routed_schedule_subscribes_before_write_and_waits_for_callback():
-    websocket = WebSocket()
-
-    async def request(method, endpoint, headers, **kwargs):
-        assert websocket.stage == 2
-        assert method == "POST"
-        assert endpoint == "https://onecdn.telematicsct.com/v1/remote/route/charging"
-        assert headers["X-GENERATION"] == "26BEV"
-        assert kwargs["json"]["startTime"] == "23:00"
-        return {"returnCode": "ONE-RES-10000", "appRequestNo": 42}
-
-    client = types.SimpleNamespace(auth=Auth(), api_request=AsyncMock(side_effect=request))
-    with patch.object(
-        client_module.aiohttp, "ClientSession", return_value=WebSocketSession(websocket)
-    ):
-        result = await client_module.ToyotaOneClient.save_charge_schedule(
-            client,
-            "TESTVIN24",
-            "26BEV",
-            build_charge_schedule([], startTime="23:00", endTime="07:00", daysOfTheWeek=["Monday"]),
-        )
-    assert result["status"] == "COMPLETED"
-    assert websocket.stage == 4
+            client.api_request = AsyncMock(side_effect=submit)
+            result = await client.save_charge_schedule(
+                "TESTVIN24", generation, deepcopy(body), "CA", "L", delete=method == "DELETE"
+            )
+            client.api_request.assert_awaited_once()
+            (verb, url, headers), kwargs = client.api_request.await_args
+            assert (verb, url) == (method, endpoint)
+            assert headers["X-GENERATION"] == generation
+            assert headers["VIN"] == "TESTVIN24"
+            assert headers["x-region"] == "CA"
+            assert headers["X-BRAND"] == "L"
+            assert kwargs == ({} if method == "DELETE" else {"json": body})
+            assert result == callback
+            assert websocket.callbacks == []
 
 
 @pytest.fixture
