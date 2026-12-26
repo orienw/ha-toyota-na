@@ -40,7 +40,7 @@ GRAPHQL_REFRESH_STATUS = """mutation RefreshVehicleStatus($vin: String!) {
   }
 }"""
 
-GRAPHQL_VEHICLE_STATUS_FIELDS = """
+_VEHICLE_STATUS_FIELDS = """
     vin lastUpdateDateTime
     vehicleState {
       lastUpdateDateTime driverPosition
@@ -58,7 +58,6 @@ GRAPHQL_VEHICLE_STATUS_FIELDS = """
       }
       hatch { lock { status } position { status } }
       hood { position { status } }
-      glassHatch { position { status } }
       moonroof { position { status } }
       trunk { lock { status } position { status } }
       tailgate { lock { status } position { status } }
@@ -70,7 +69,8 @@ GRAPHQL_VEHICLE_STATUS_FIELDS = """
         spare { psi kpa bar displayLowTirePressureWarning }
         lastUpdateDateTime
       }
-      engine { running lastUpdateDateTime status startTime stopTime lastUpdateBy }
+      engine { running lastUpdateDateTime status %(engine)s }
+      %(vehicle_state)s
     }
     tripdetails {
       lastUpdateDateTime
@@ -101,24 +101,16 @@ GRAPHQL_VEHICLE_STATUS_FIELDS = """
         chargeType chargingStatus chargingState
         remainingChargeTime { unit value }
         remainingChargeTimeTo80Percent { unit value }
-        actualChargingRate { unit value }
         connector { status plugInInfo plugStatus }
         chargeSettings {
-          schedules {
-            enabled settingId startTime endTime daysOfTheWeek status nextChargeSettingId
-          }
           targetLimit { value unit }
           maxACCurrent { value setting }
           maxDCPower { value setting }
-          electricSupplyModeLimit { value setting }
-          electricSupplyLimitFunction
-          acCurrentSelections { key enabled }
-          dcPowerSelections { key enabled }
-          electricSupplyLimitSelections { key enabled }
           lastUpdateDateTime
+          %(charge_settings)s
         }
-        limitSelectionValues
         lastUpdateDateTime
+        %(charging)s
       }
       gasoline {
         powerSupplyPossibleTime { unit value }
@@ -126,89 +118,32 @@ GRAPHQL_VEHICLE_STATUS_FIELDS = """
       }
     }
 """
+
+# New fields go here, so a status query that Toyota rejects can be retried without them.
+_NEWER_STATUS_FIELDS = {
+    "vehicle_state": "glassHatch { position { status } }",
+    "engine": "startTime stopTime lastUpdateBy",
+    "charging": "actualChargingRate { unit value } limitSelectionValues",
+    "charge_settings": """schedules {
+            enabled settingId startTime endTime daysOfTheWeek status nextChargeSettingId
+          }
+          electricSupplyModeLimit { value setting }
+          electricSupplyLimitFunction
+          acCurrentSelections { key enabled }
+          dcPowerSelections { key enabled }
+          electricSupplyLimitSelections { key enabled }""",
+}
+
+GRAPHQL_VEHICLE_STATUS_FIELDS = _VEHICLE_STATUS_FIELDS % _NEWER_STATUS_FIELDS
+GRAPHQL_BASIC_VEHICLE_STATUS_FIELDS = _VEHICLE_STATUS_FIELDS % dict.fromkeys(
+    _NEWER_STATUS_FIELDS, ""
+)
 
 GRAPHQL_GET_VEHICLE_STATUS = (
     "query GetVehicleStatus($vin: String!) { getVehicleStatus(vin: $vin) {"
     + GRAPHQL_VEHICLE_STATUS_FIELDS
     + "} }"
 )
-
-# Keep the pre-2.9 selection available when an endpoint rejects newer fields.
-GRAPHQL_BASIC_VEHICLE_STATUS_FIELDS = """
-    vin lastUpdateDateTime
-    vehicleState {
-      lastUpdateDateTime driverPosition
-      doors {
-        driverSide { lock { status } position { status } }
-        passengerSide { lock { status } position { status } }
-        rearDriverSide { lock { status } position { status } }
-        rearPassengerSide { lock { status } position { status } }
-      }
-      windows {
-        driverSide { position { status } }
-        passengerSide { position { status } }
-        rearDriverSide { position { status } }
-        rearPassengerSide { position { status } }
-      }
-      hatch { lock { status } position { status } }
-      hood { position { status } }
-      moonroof { position { status } }
-      trunk { lock { status } position { status } }
-      tailgate { lock { status } position { status } }
-      tires {
-        frontLeft { psi kpa bar displayLowTirePressureWarning }
-        frontRight { psi kpa bar displayLowTirePressureWarning }
-        rearLeft { psi kpa bar displayLowTirePressureWarning }
-        rearRight { psi kpa bar displayLowTirePressureWarning }
-        spare { psi kpa bar displayLowTirePressureWarning }
-        lastUpdateDateTime
-      }
-      engine { running lastUpdateDateTime status }
-    }
-    tripdetails {
-      lastUpdateDateTime
-      tripA { value unit }
-      tripB { value unit }
-      tripCount { value unit }
-    }
-    location { latitude longitude lastUpdateDateTime }
-    telemetry {
-      lastUpdateDateTime
-      odo { unit value }
-      fugage { unit value }
-      range { unit value }
-      totalAverageFuelConsumption { unit value }
-      averageFuelConsumptionSinceStart { unit value }
-    }
-    electric {
-      lastUpdateDateTime
-      battery {
-        chargeRemainingAmount { unit value }
-        powerSupplyPossibleTime { unit value }
-        travelableDistance { unit value }
-        travelableDistanceAC { unit value }
-        plugInEnergy { unit value }
-        stateOfChargeDisplay { unit value }
-      }
-      charging {
-        chargeType chargingStatus chargingState
-        remainingChargeTime { unit value }
-        remainingChargeTimeTo80Percent { unit value }
-        connector { status plugInInfo plugStatus }
-        chargeSettings {
-          targetLimit { value unit }
-          maxACCurrent { value setting }
-          maxDCPower { value setting }
-          lastUpdateDateTime
-        }
-        lastUpdateDateTime
-      }
-      gasoline {
-        powerSupplyPossibleTime { unit value }
-        travelableDistance { unit value }
-      }
-    }
-"""
 
 GRAPHQL_GET_BASIC_VEHICLE_STATUS = (
     "query GetVehicleStatus($vin: String!) { getVehicleStatus(vin: $vin) {"

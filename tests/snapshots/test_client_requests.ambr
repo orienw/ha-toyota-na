@@ -710,7 +710,6 @@
                   }
                   hatch { lock { status } position { status } }
                   hood { position { status } }
-                  glassHatch { position { status } }
                   moonroof { position { status } }
                   trunk { lock { status } position { status } }
                   tailgate { lock { status } position { status } }
@@ -723,6 +722,7 @@
                     lastUpdateDateTime
                   }
                   engine { running lastUpdateDateTime status startTime stopTime lastUpdateBy }
+                  glassHatch { position { status } }
                 }
                 tripdetails {
                   lastUpdateDateTime
@@ -753,24 +753,23 @@
                     chargeType chargingStatus chargingState
                     remainingChargeTime { unit value }
                     remainingChargeTimeTo80Percent { unit value }
-                    actualChargingRate { unit value }
                     connector { status plugInInfo plugStatus }
                     chargeSettings {
-                      schedules {
-                        enabled settingId startTime endTime daysOfTheWeek status nextChargeSettingId
-                      }
                       targetLimit { value unit }
                       maxACCurrent { value setting }
                       maxDCPower { value setting }
+                      lastUpdateDateTime
+                      schedules {
+                        enabled settingId startTime endTime daysOfTheWeek status nextChargeSettingId
+                      }
                       electricSupplyModeLimit { value setting }
                       electricSupplyLimitFunction
                       acCurrentSelections { key enabled }
                       dcPowerSelections { key enabled }
                       electricSupplyLimitSelections { key enabled }
-                      lastUpdateDateTime
                     }
-                    limitSelectionValues
                     lastUpdateDateTime
+                    actualChargingRate { unit value } limitSelectionValues
                   }
                   gasoline {
                     powerSupplyPossibleTime { unit value }
