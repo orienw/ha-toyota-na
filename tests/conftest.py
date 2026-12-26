@@ -58,8 +58,8 @@ async def setup_vehicles(hass, caplog):
             stack.enter_context(
                 patch("custom_components.toyota_na.ToyotaWebSocketHandler", FakeWebSocket)
             )
-            # Poll right after a command. Buttons and locks import their own copy of the delay.
-            for module in ("", ".button", ".lock"):
+            # Poll right after a command. Locks import their own copy of the delay.
+            for module in ("", ".lock"):
                 stack.enter_context(
                     patch(f"custom_components.toyota_na{module}.COMMAND_REFRESH_DELAY", 0)
                 )
@@ -97,7 +97,7 @@ async def toyota(hass, caplog):
                     return_value=cloud.session,
                 )
             )
-            for module in ("", ".button", ".lock"):
+            for module in ("", ".lock"):
                 stack.enter_context(
                     patch(f"custom_components.toyota_na{module}.COMMAND_REFRESH_DELAY", 0)
                 )

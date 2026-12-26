@@ -174,6 +174,17 @@ class ToyotaCoordinator(DataUpdateCoordinator[list[ToyotaVehicle]]):
             follow_vehicle_refresh(self, vehicle, previous, delay=COMMAND_REFRESH_DELAY)
         )
 
+    async def async_send_command(
+        self, vehicle: ToyotaVehicle, command: RemoteRequestCommand
+    ) -> None:
+        """Send a command and follow up on its result."""
+        with translate_service_errors(self):
+            await vehicle.send_command(command)
+        record_vehicle_wake(self.hass, self.config_entry, vehicle.vin)
+        self.schedule_background_task(
+            refresh_after_command(self, vehicle.vin, command, delay=COMMAND_REFRESH_DELAY)
+        )
+
     async def _stop_websocket(self) -> None:
         if self.ws_handler is None:
             return
@@ -270,16 +281,11 @@ class ToyotaCoordinator(DataUpdateCoordinator[list[ToyotaVehicle]]):
             # A requested poll can outlast its entry, which may already be disabled or reloaded.
             return vehicles
         if wake_requested:
-            self.schedule_background_task(_refresh_coordinator_after_command(self))
+            self.schedule_background_task(refresh_after_command(self, delay=COMMAND_REFRESH_DELAY))
         sync_remote_access_issues(self.hass, entry, vehicles)
         for vehicle in self._vehicles_by_vin.values():
             vehicle.record_read("account", True)
         return vehicles
-
-
-async def _refresh_coordinator_after_command(coordinator, vin=None, command=None) -> None:
-    """Poll Toyota's cloud after it has had time to process a command."""
-    await refresh_after_command(coordinator, vin, command, delay=COMMAND_REFRESH_DELAY)
 
 
 async def async_setup(hass: HomeAssistant, _processed_config) -> bool:
@@ -373,17 +379,8 @@ async def async_setup(hass: HomeAssistant, _processed_config) -> bool:
         if command == RemoteRequestCommand.Refresh:
             await coordinator.async_refresh_vehicle(vehicle)
             return
-        with translate_service_errors(coordinator):
-            await vehicle.send_command(command)
-        if config_entry is not None:
-            record_vehicle_wake(hass, config_entry, vin)
-
-        coordinator.schedule_background_task(
-            _refresh_coordinator_after_command(coordinator, vin, command)
-        )
+        await coordinator.async_send_command(vehicle, command)
         _LOGGER.debug("Handling service call %s for VIN ...%s", remote_action, vin[-4:])
-
-        return
 
     for action, schema in _SERVICE_SCHEMAS.items():
         hass.services.async_register(DOMAIN, action, async_service_handle, schema=schema)

@@ -7,12 +7,9 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from . import ToyotaCoordinator
 from .base_entity import ToyotaNABaseEntity
-from .command_refresh import refresh_after_command
-from .const import COMMAND_BUTTONS, COMMAND_REFRESH_DELAY
+from .const import COMMAND_BUTTONS
 from .entity_discovery import setup_entity_discovery
-from .service_helpers import translate_service_errors
 from .vehicle import RemoteRequestCommand
-from .wake_policy import record_vehicle_wake
 
 
 async def async_setup_entry(
@@ -33,13 +30,12 @@ async def async_setup_entry(
                     yield ToyotaCommandButton(
                         command,
                         cast(str, config["icon"]),
-                        config_entry,
                         coordinator,
                         cast(str, config["name"]),
                         vehicle.vin,
                     )
             if vehicle.supports_command(RemoteRequestCommand.Refresh):
-                yield ToyotaRefreshButton(config_entry, coordinator, "Refresh Status", vehicle.vin)
+                yield ToyotaRefreshButton(coordinator, "Refresh Status", vehicle.vin)
 
     setup_entity_discovery(
         config_entry,
@@ -49,26 +45,7 @@ async def async_setup_entry(
     )
 
 
-class ToyotaButtonBase(ToyotaNABaseEntity, ButtonEntity):
-    """Shared behavior for vehicle command buttons."""
-
-    def __init__(self, config_entry: ConfigEntry, *args: Any) -> None:
-        super().__init__(*args)
-        self._config_entry = config_entry
-
-    def _schedule_refresh(self, command=None) -> None:
-        self.coordinator.schedule_background_task(self._async_refresh_after_delay(command))
-
-    async def _async_refresh_after_delay(self, command=None) -> None:
-        await refresh_after_command(
-            self.coordinator,
-            self.vin,
-            command,
-            delay=COMMAND_REFRESH_DELAY,
-        )
-
-
-class ToyotaCommandButton(ToyotaButtonBase):
+class ToyotaCommandButton(ToyotaNABaseEntity, ButtonEntity):
     """Send a capability-gated remote command."""
 
     def __init__(
@@ -96,13 +73,10 @@ class ToyotaCommandButton(ToyotaButtonBase):
         vehicle = self.vehicle
         if vehicle is None:
             return
-        with translate_service_errors(self.coordinator):
-            await vehicle.send_command(self._command)
-        record_vehicle_wake(self.hass, self._config_entry, self.vin)
-        self._schedule_refresh(self._command)
+        await self.coordinator.async_send_command(vehicle, self._command)
 
 
-class ToyotaRefreshButton(ToyotaButtonBase):
+class ToyotaRefreshButton(ToyotaNABaseEntity, ButtonEntity):
     """Request fresh vehicle status."""
 
     _attr_icon = "mdi:refresh"
