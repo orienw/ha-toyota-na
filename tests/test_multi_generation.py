@@ -3,9 +3,11 @@
 import types
 from unittest.mock import AsyncMock
 
+import payloads
 import pytest
 from common import account_entry
 from homeassistant.config_entries import ConfigEntryState
+from toyota_cloud import ToyotaCloud
 
 from custom_components.toyota_na.diagnostics import async_get_config_entry_diagnostics
 from custom_components.toyota_na.vehicle import (
@@ -196,6 +198,49 @@ async def test_all_seven_supported_generations_discover_poll_command_and_refresh
     client.send_refresh_request_17cy.assert_awaited_once_with("VIN00000000017CY", "US")
     client.send_refresh_request_17cyplus.assert_awaited_once_with("VIN0000017CYPLUS", "US")
     assert client.send_refresh_request_route.await_count == 2
+
+
+async def test_gr86_commands_require_capability_feature_and_subscription(subtests):
+    car = {
+        "vin": "TESTGR86",
+        "generation": "GR86",
+        "brand": "T",
+        "region": "CA",
+        "modelName": "GR86",
+        "modelYear": "2025",
+        "fuelType": "G",
+        "remoteSubscriptionStatus": "ACTIVE",
+        "remoteServiceCapabilities": {"dlockUnlockCapable": True, "estartStopCapable": False},
+        "features": {"remoteCommands": 1, "vehicleState": 1, "tirePressure": 1},
+    }
+    cloud = ToyotaCloud([car])
+    client = cloud.make_client()
+    known = {}
+    [vehicle] = await get_vehicles(client, vehicles_by_vin=known)
+    assert vehicle.supports_command(RemoteRequestCommand.DoorLock)
+    for command in (RemoteRequestCommand.EngineStart, RemoteRequestCommand.HazardsOn):
+        with subtests.test(command=command.name), pytest.raises(ValueError, match="unavailable"):
+            await vehicle.send_command(command)
+
+    for change, subscribed in (
+        ({"remoteServiceCapabilities": {}}, True),
+        ({"features": {**car["features"], "remoteCommands": 2}}, True),
+        ({"remoteSubscriptionStatus": "INACTIVE"}, False),
+    ):
+        cloud.vehicles = [{**car, **change}]
+        if not subscribed:
+            cloud.rest_status[car["vin"]] = REST_STATUS
+            cloud.telemetry[car["vin"]] = {**payloads.telemetry(1), "fuelLevel": 60}
+        [vehicle] = await get_vehicles(client, vehicles_by_vin=known)
+        assert vehicle.supports_command(RemoteRequestCommand.Refresh) is subscribed
+        assert not vehicle.supports_command(RemoteRequestCommand.DoorLock)
+        with pytest.raises(ValueError, match="unavailable"):
+            await vehicle.send_command(RemoteRequestCommand.DoorLock)
+
+    assert not cloud.requested("/remote/route/command")
+    assert vehicle.features[VehicleFeatures.FrontDriverDoor].locked is True
+    assert vehicle.features[VehicleFeatures.FuelLevel].value == 60
+    assert len(cloud.requested("/remote/route/status")) == 4
 
 
 async def test_diagnostics_covers_all_seven_generations():
