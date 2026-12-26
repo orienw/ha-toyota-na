@@ -224,7 +224,7 @@ class ToyotaCoordinator(DataUpdateCoordinator[list[ToyotaVehicle]]):
                 await self.ws_handler.update_vehicle_contexts(_websocket_contexts(vehicles))
             wake_requested = False
             for vehicle in vehicles:
-                if self.reauth_required:
+                if self.reauth_required or self._shutdown_requested:
                     break
                 need_refresh = automatic_wake_due(
                     entry.data,
@@ -240,7 +240,10 @@ class ToyotaCoordinator(DataUpdateCoordinator[list[ToyotaVehicle]]):
                             vehicle.model_name,
                         )
                         record_vehicle_wake(self.hass, entry, vehicle.vin)
-                        await vehicle.poll_vehicle_refresh()
+                        # Unloading cancels the wake, even in a poll that outlasts the account.
+                        await entry.async_create_background_task(
+                            self.hass, vehicle.poll_vehicle_refresh(), f"{DOMAIN} automatic wake"
+                        )
                         wake_requested = True
                     except AuthError:
                         raise
@@ -271,6 +274,9 @@ class ToyotaCoordinator(DataUpdateCoordinator[list[ToyotaVehicle]]):
         # A WebSocket or command can start reauthentication while this poll is in flight.
         if self.reauth_required:
             raise ConfigEntryAuthFailed("Sign in to Toyota again.")
+        if self._shutdown_requested:
+            # A requested poll can outlast its entry, which may already be disabled or reloaded.
+            return vehicles
         if wake_requested:
             self.schedule_background_task(_refresh_coordinator_after_command(self))
         sync_remote_access_issues(self.hass, entry, vehicles)
@@ -535,6 +541,8 @@ async def async_unload_entry(hass: HomeAssistant, entry: ToyotaConfigEntry) -> b
             # A reload can wait for the normal HTTP timeout before reusing the saved session.
             await runtime_data.client.auth.stop_refreshes()
             await runtime_data.ws_handler.stop()
+        if entry.disabled_by:
+            sync_remote_access_issues(hass, entry, [])
 
     return unload_ok
 

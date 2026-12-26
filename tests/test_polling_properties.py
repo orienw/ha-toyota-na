@@ -161,7 +161,11 @@ def test_wakes_are_recorded_once_per_vehicle(events):
 async def test_reauth_during_a_poll_stops_remaining_vehicle_wakes(subscriptions, interrupt):
     vehicles = []
     wakes = []
-    entry = SimpleNamespace(data={}, options={CONF_WAKE_INTERVAL: 7200})
+    entry = SimpleNamespace(
+        data={},
+        options={CONF_WAKE_INTERVAL: 7200},
+        async_create_background_task=lambda hass, coro, name: coro,
+    )
     coordinator = SimpleNamespace(
         config_entry=entry,
         client=None,
@@ -169,6 +173,7 @@ async def test_reauth_during_a_poll_stops_remaining_vehicle_wakes(subscriptions,
         _vehicles_by_vin={},
         _unsupported_vins=set(),
         reauth_required=False,
+        _shutdown_requested=False,
         hass=SimpleNamespace(config_entries=SimpleNamespace(async_update_entry=save_entry)),
         schedule_background_task=lambda coro: coro.close(),
     )
