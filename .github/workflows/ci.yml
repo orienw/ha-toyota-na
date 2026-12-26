@@ -35,7 +35,7 @@ jobs:
       - run: ruff check .
       - run: ruff format --check .
       # Types are checked against the newest Home Assistant only.
-      - run: mypy
+      - run: mypy --num-workers auto
         if: matrix.homeassistant == 'newest'
       # Spread adjacent property tests across workers, especially on release tags.
       - run: >-
