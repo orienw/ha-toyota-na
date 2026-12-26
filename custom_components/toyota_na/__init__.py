@@ -186,12 +186,25 @@ class ToyotaCoordinator(DataUpdateCoordinator[list[ToyotaVehicle]]):
         except Exception as err:
             _LOGGER.debug("WebSocket cleanup failed: %s", err)
 
-    @callback
-    def handle_auth_error(self, err: AuthError) -> None:
-        """Stop push updates, mark the entry as needing reauthentication, and notify entities."""
+    @property
+    def _unloading(self) -> bool:
+        # A reload reuses the entry, but the old coordinator stays shut down.
+        return (
+            self._shutdown_requested
+            or self.config_entry.state is ConfigEntryState.UNLOAD_IN_PROGRESS
+        )
+
+    def _require_reauth(self) -> None:
         self.reauth_required = True
         if self.ws_handler is not None:
             self.schedule_background_task(self._stop_websocket())
+
+    @callback
+    def handle_auth_error(self, err: AuthError) -> None:
+        """Stop push updates, mark the entry as needing reauthentication, and notify entities."""
+        if self._unloading:
+            return
+        self._require_reauth()
         auth_err = ConfigEntryAuthFailed(err)
         auth_err.__cause__ = err
         self.last_exception = auth_err
@@ -218,7 +231,7 @@ class ToyotaCoordinator(DataUpdateCoordinator[list[ToyotaVehicle]]):
                 await self.ws_handler.update_vehicle_contexts(_websocket_contexts(vehicles))
             wake_requested = False
             for vehicle in vehicles:
-                if self.reauth_required or self._shutdown_requested:
+                if self.reauth_required or self._unloading:
                     break
                 need_refresh = automatic_wake_due(
                     entry.data,
@@ -246,15 +259,16 @@ class ToyotaCoordinator(DataUpdateCoordinator[list[ToyotaVehicle]]):
                             "Vehicle refresh failed (%s), continuing without refresh",
                             str(e) or type(e).__name__,
                         )
-        except AuthError as e:
-            self.reauth_required = True
-            await self._stop_websocket()
-            if not self.last_update_success:
-                # Home Assistant skips listeners when a failed poll follows another, so
-                # entities would miss the switch to unavailable.
-                self.hass.loop.call_soon(self.async_update_listeners)
-            raise ConfigEntryAuthFailed(e) from e
         except Exception as e:
+            if self._unloading:
+                return self.data
+            if isinstance(e, AuthError):
+                self._require_reauth()
+                if not self.last_update_success:
+                    # Home Assistant skips listeners when a failed poll follows another, so
+                    # entities would miss the switch to unavailable.
+                    self.hass.loop.call_soon(self.async_update_listeners)
+                raise ConfigEntryAuthFailed(e) from e
             if self.reauth_required:
                 raise ConfigEntryAuthFailed("Sign in to Toyota again.") from e
             _LOGGER.debug("Error fetching data", exc_info=True)
@@ -267,12 +281,11 @@ class ToyotaCoordinator(DataUpdateCoordinator[list[ToyotaVehicle]]):
             # A request timeout has no text of its own.
             raise UpdateFailed(str(e) or type(e).__name__) from e
 
+        if self._unloading:
+            return vehicles
         # A WebSocket or command can start reauthentication while this poll is in flight.
         if self.reauth_required:
             raise ConfigEntryAuthFailed("Sign in to Toyota again.")
-        if self._shutdown_requested:
-            # A requested poll can outlast its entry, which may already be disabled or reloaded.
-            return vehicles
         if wake_requested:
             self.schedule_background_task(refresh_after_command(self, delay=COMMAND_REFRESH_DELAY))
         sync_remote_access_issues(self.hass, entry, vehicles)

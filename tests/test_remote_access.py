@@ -11,6 +11,7 @@ from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.update_coordinator import UpdateFailed
 
 from custom_components.toyota_na.const import DOMAIN
+from custom_components.toyota_na.exceptions import TokenExpired
 from custom_components.toyota_na.remote_access import sync_remote_access_issues
 from custom_components.toyota_na.wake_policy import CONF_WAKE_INTERVAL
 
@@ -150,8 +151,9 @@ async def test_disabling_the_account_clears_its_repairs_until_it_is_enabled(
 
 
 @pytest.mark.parametrize("action", ["disable", "remove", "reload"])
+@pytest.mark.parametrize("auth_error", [False, True])
 async def test_a_poll_that_outlasts_its_entry_wakes_no_vehicle_and_raises_no_repair(
-    hass, setup_vehicles, vehicle, action
+    hass, setup_vehicles, vehicle, action, auth_error
 ):
     vehicle.remote_display = 8
     account = await setup_vehicles([vehicle])
@@ -162,6 +164,8 @@ async def test_a_poll_that_outlasts_its_entry_wakes_no_vehicle_and_raises_no_rep
     async def slow_read(*args, **kwargs):
         reading.set()
         await answer.wait()
+        if auth_error:
+            raise TokenExpired()
         return [vehicle]
 
     account.get_vehicles.side_effect = slow_read
@@ -174,7 +178,7 @@ async def test_a_poll_that_outlasts_its_entry_wakes_no_vehicle_and_raises_no_rep
     else:
         account.get_vehicles.side_effect = None
         account.get_vehicles.return_value = [FakeVehicle(set())]
-        await hass.config_entries.async_reload(entry_id)
+        assert await hass.config_entries.async_reload(entry_id)
     assert issues(hass) == {}
 
     answer.set()
@@ -182,6 +186,7 @@ async def test_a_poll_that_outlasts_its_entry_wakes_no_vehicle_and_raises_no_rep
     await hass.async_block_till_done()
     assert vehicle.refresh_requests == 0
     assert issues(hass) == {}
+    assert not hass.config_entries.flow.async_progress_by_handler(DOMAIN)
 
 
 async def test_unloading_stops_a_wake_and_leaves_the_next_vehicle_asleep(

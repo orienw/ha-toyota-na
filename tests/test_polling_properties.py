@@ -180,7 +180,7 @@ async def test_reauth_during_a_poll_stops_remaining_vehicle_wakes(subscriptions,
         _vehicles_by_vin={},
         _unsupported_vins=set(),
         reauth_required=False,
-        _shutdown_requested=False,
+        _unloading=False,
         hass=SimpleNamespace(config_entries=SimpleNamespace(async_update_entry=save_entry)),
         schedule_background_task=lambda coro: coro.close(),
     )

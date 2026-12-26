@@ -219,6 +219,24 @@ async def test_websocket_auth_error_marks_entities_unavailable_and_starts_reauth
     assert client.get_user_vehicle_list.await_count == reads
 
 
+@pytest.mark.parametrize("when", ["during_unload", "after_reload"])
+async def test_auth_error_from_previous_session_does_not_prompt_after_reload(hass, loaded, when):
+    entry, client, websocket = loaded
+    if when == "during_unload":
+        client.auth.stop_refreshes = AsyncMock(
+            side_effect=lambda: websocket.on_auth_error(TokenExpired())
+        )
+
+    assert await hass.config_entries.async_reload(entry.entry_id)
+
+    if when == "after_reload":
+        websocket.on_auth_error(TokenExpired())
+    await hass.async_block_till_done()
+
+    assert not hass.config_entries.flow.async_progress_by_handler(DOMAIN)
+    assert hass.states.get(LOCK).state == "unlocked"
+
+
 @pytest.mark.parametrize("source", ["poll", "websocket"])
 async def test_transient_outage_followed_by_auth_error_marks_entities_unavailable(
     hass, loaded, source
