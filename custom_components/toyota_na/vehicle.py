@@ -239,6 +239,17 @@ class ToyotaVehicle:
         RemoteRequestCommand.MoonroofClose: ("sunroof-close", ("moonroofCloseCapable",)),
     }
 
+    # Charging command names and the charging states that allow them.
+    _CHARGING_COMMANDS = {
+        RemoteRequestCommand.ChargeStart: ("immediate-charge", ("36", "charge_now")),
+        RemoteRequestCommand.ChargeResume: ("resume-charge", ("resume_charging",)),
+        RemoteRequestCommand.ChargeStop: ("charge-stop", ("charging",)),
+        RemoteRequestCommand.PowerSupplyStop: (
+            "power-supply-stop",
+            ("external_power_active", "external_power_active_hybrid"),
+        ),
+    }
+
     _COMMAND_CAPABILITIES = {
         RemoteRequestCommand.DoorLock: (
             "dlockUnlockCapable",
@@ -959,12 +970,7 @@ class ToyotaVehicle:
         if command in self._EXTENDED_COMMANDS:
             await self.send_extended_command(command)
             return
-        if command in (
-            RemoteRequestCommand.ChargeStart,
-            RemoteRequestCommand.ChargeResume,
-            RemoteRequestCommand.ChargeStop,
-            RemoteRequestCommand.PowerSupplyStop,
-        ):
+        if command in self._CHARGING_COMMANDS:
             await self.send_charging_command(command)
             return
 
@@ -1863,12 +1869,7 @@ class ToyotaVehicle:
         return None
 
     async def send_charging_command(self, command: RemoteRequestCommand) -> None:
-        command_name = {
-            RemoteRequestCommand.ChargeStart: "immediate-charge",
-            RemoteRequestCommand.ChargeResume: "resume-charge",
-            RemoteRequestCommand.ChargeStop: "charge-stop",
-            RemoteRequestCommand.PowerSupplyStop: "power-supply-stop",
-        }[command]
+        command_name, _ = self._CHARGING_COMMANDS[command]
         if self.uses_appsync:
             await self._client.remote_request_24mm(self.vin, command_name, self.region)
         else:
@@ -2097,26 +2098,13 @@ class ToyotaVehicle:
                 is True
                 for key in keys
             )
-        if command in (
-            RemoteRequestCommand.ChargeStart,
-            RemoteRequestCommand.ChargeResume,
-            RemoteRequestCommand.ChargeStop,
-            RemoteRequestCommand.PowerSupplyStop,
-        ):
+        if command in self._CHARGING_COMMANDS:
             if not self.electric:
                 return False
-            states = {
-                RemoteRequestCommand.ChargeStart: ("36", "charge_now"),
-                RemoteRequestCommand.ChargeResume: ("resume_charging",),
-                RemoteRequestCommand.ChargeStop: ("charging",),
-                RemoteRequestCommand.PowerSupplyStop: (
-                    "external_power_active",
-                    "external_power_active_hybrid",
-                ),
-            }
+            _, states = self._CHARGING_COMMANDS[command]
             reading = self.features.get(VehicleFeatures.ChargingState)
             state = str(reading.value).lower() if isinstance(reading, Measurement) else None
-            return state in states[command] and (
+            return state in states and (
                 command == RemoteRequestCommand.ChargeStart or self.uses_appsync
             )
         if command not in self._command_map:
