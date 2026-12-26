@@ -34,7 +34,10 @@ jobs:
       # Types are checked against the newest Home Assistant only.
       - run: mypy
         if: matrix.homeassistant == 'newest'
-      - run: pytest -q --hypothesis-profile=${{ github.ref_type == 'tag' && 'release' || 'ci' }}
+      # Spread adjacent property tests across workers, especially on release tags.
+      - run: >-
+          pytest -q -n 4 --maxschedchunk=1
+          --hypothesis-profile=${{ github.ref_type == 'tag' && 'release' || 'ci' }}
   hassfest:
     name: hassfest
     runs-on: ubuntu-latest
