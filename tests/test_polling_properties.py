@@ -171,7 +171,6 @@ async def test_reauth_during_a_poll_stops_remaining_vehicle_wakes(subscriptions,
     entry = SimpleNamespace(
         data={},
         options={CONF_WAKE_INTERVAL: 7200},
-        async_create_background_task=lambda hass, coro, name: coro,
     )
     coordinator = SimpleNamespace(
         config_entry=entry,
@@ -182,7 +181,7 @@ async def test_reauth_during_a_poll_stops_remaining_vehicle_wakes(subscriptions,
         reauth_required=False,
         _unloading=False,
         hass=SimpleNamespace(config_entries=SimpleNamespace(async_update_entry=save_entry)),
-        schedule_background_task=lambda coro: coro.close(),
+        schedule_background_task=lambda coro, name=None: coro if name else coro.close(),
     )
 
     async def lookup(*args, **kwargs):

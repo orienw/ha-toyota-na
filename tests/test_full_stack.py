@@ -13,14 +13,14 @@ import payloads
 import pytest
 from common import entity_id, poll
 from ha_helpers import async_fire_time_changed
-from homeassistant.config_entries import ConfigEntryState
+from homeassistant.config_entries import ConfigEntryDisabler, ConfigEntryState
 from homeassistant.core import Context
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.script import Script
 from homeassistant.util import dt as dt_util
-from toyota_cloud import pause_token_refresh
+from toyota_cloud import Response, pause_token_refresh
 
 from custom_components import toyota_na
 from custom_components.toyota_na import command_refresh
@@ -288,6 +288,46 @@ async def test_stopping_a_script_cancels_the_command_but_keeps_the_session(
 
     await assert_session_survives_cancellation(hass, entry, cloud, deliver)
     assert not cloud.requested("/legacy/remote/command")
+
+
+@pytest.mark.parametrize("action", ["disable", "remove", "reload"])
+@pytest.mark.parametrize("car", [REST_GAS, APPSYNC_GAS], ids=["21MM", "24MM"])
+async def test_unloading_during_manual_refresh_stops_before_the_wake(hass, toyota, car, action):
+    cloud, entry = await toyota([car])
+    [device] = dr.async_entries_for_config_entry(dr.async_get(hass), entry.entry_id)
+    waiting, answer = asyncio.Event(), asyncio.Event()
+    read_text = Response.text
+
+    async def delay_confirmation(response):
+        body = await read_text(response)
+        if "confirmSubscriptionStatus" in body and not waiting.is_set():
+            waiting.set()
+            await answer.wait()
+        return body
+
+    with patch.object(Response, "text", delay_confirmation):
+        refresh = hass.async_create_task(
+            hass.services.async_call("toyota_na", "refresh", {"vehicle": device.id}, blocking=True)
+        )
+        await asyncio.wait_for(waiting.wait(), 1)
+        if action == "disable":
+            # The reply can arrive while Home Assistant is still unloading platforms.
+            entry.async_on_unload(entry.async_on_state_change(answer.set))
+            await hass.config_entries.async_set_disabled_by(
+                entry.entry_id, ConfigEntryDisabler.USER
+            )
+        elif action == "remove":
+            await hass.config_entries.async_remove(entry.entry_id)
+        else:
+            assert await hass.config_entries.async_reload(entry.entry_id)
+        answer.set()
+        with pytest.raises(HomeAssistantError, match="unloaded"):
+            await refresh
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert not cloud.requested(operation="RefreshVehicleStatus")
+    assert not cloud.requested("/remote/route/refresh-status")
+    assert "last_vehicle_wakes" not in entry.data
 
 
 @pytest.mark.parametrize("source", ["engine", "vehicle"])

@@ -8,8 +8,6 @@ from .base_entity import ToyotaNABaseEntity
 from .charging_helpers import CHARGE_SETTINGS, charge_options, current_charge_option
 from .climate_helpers import AIRFLOWS, SEATS, climate_parameters, seat_modes
 from .entity_discovery import setup_entity_discovery
-from .service_helpers import translate_service_errors
-from .wake_policy import record_vehicle_wake
 
 
 async def async_setup_entry(hass, config_entry, async_add_entities):
@@ -30,7 +28,7 @@ async def async_setup_entry(hass, config_entry, async_add_entities):
                 if entity.available:
                     yield entity
             for field, (name, *_) in CHARGE_SETTINGS.items():
-                entity = ToyotaChargeSelect(field, config_entry, coordinator, name, vehicle.vin)
+                entity = ToyotaChargeSelect(field, coordinator, name, vehicle.vin)
                 if entity.available:
                     yield entity
 
@@ -87,12 +85,12 @@ class ToyotaClimateSelect(ToyotaNABaseEntity, SelectEntity):
         vehicle = self.vehicle
         if vehicle is None or not self.available or option not in self.options:
             raise ServiceValidationError("This climate preference is unavailable for this vehicle.")
-        with translate_service_errors(self.coordinator):
-            if self._setting == "airflow":
-                key = next(key for key, label in AIRFLOWS.items() if label == option)
-                await vehicle.update_climate_settings(airflow=key)
-            else:
-                await vehicle.update_climate_settings(seat=(self._setting, option))
+        if self._setting == "airflow":
+            key = next(key for key, label in AIRFLOWS.items() if label == option)
+            action = vehicle.update_climate_settings(airflow=key)
+        else:
+            action = vehicle.update_climate_settings(seat=(self._setting, option))
+        await self.coordinator.async_run_action(action)
         self.coordinator.async_update_listeners()
 
 
@@ -100,10 +98,9 @@ class ToyotaChargeSelect(ToyotaNABaseEntity, SelectEntity):
     _attr_entity_category = EntityCategory.CONFIG
     _attr_icon = "mdi:ev-station"
 
-    def __init__(self, field, config_entry, *args):
+    def __init__(self, field, *args):
         super().__init__(*args)
         self._field = field
-        self._config_entry = config_entry
 
     @property
     def options(self):
@@ -140,7 +137,7 @@ class ToyotaChargeSelect(ToyotaNABaseEntity, SelectEntity):
             raise ServiceValidationError(
                 "This charging preference is unavailable for this vehicle."
             )
-        with translate_service_errors(self.coordinator):
-            await vehicle.set_charge_setting(self._field, option)
-        record_vehicle_wake(self.hass, self._config_entry, self.vin)
+        await self.coordinator.async_run_action(
+            vehicle.set_charge_setting(self._field, option), wake_vin=self.vin
+        )
         self.coordinator.async_update_listeners()

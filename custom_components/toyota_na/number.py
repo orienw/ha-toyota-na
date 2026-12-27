@@ -9,7 +9,6 @@ from homeassistant.exceptions import ServiceValidationError
 from .base_entity import ToyotaNABaseEntity
 from .climate_helpers import climate_bounds
 from .entity_discovery import setup_entity_discovery
-from .service_helpers import translate_service_errors
 
 
 async def async_setup_entry(hass, config_entry, async_add_entities):
@@ -70,8 +69,9 @@ class ToyotaClimateNumber(ToyotaNABaseEntity, NumberEntity):
         vehicle = self.vehicle
         if vehicle is None or not self.available:
             raise ServiceValidationError("This climate setting is unavailable for this vehicle.")
-        with translate_service_errors(self.coordinator):
-            await vehicle.update_climate_settings(**{self._key: value})
+        await self.coordinator.async_run_action(
+            vehicle.update_climate_settings(**{self._key: value})
+        )
         self.coordinator.async_update_listeners()
 
 

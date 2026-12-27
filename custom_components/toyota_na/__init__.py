@@ -152,16 +152,38 @@ class ToyotaCoordinator(DataUpdateCoordinator[list[ToyotaVehicle]]):
         # Stays set until the entry reloads, so a later poll's error can't undo reauth.
         self.reauth_required = False
 
-    def schedule_background_task(self, coro) -> None:
-        """Run a follow-up task that unload cancels and startup doesn't wait for."""
-        self.config_entry.async_create_background_task(self.hass, coro, f"{DOMAIN} follow-up")
+    def schedule_background_task(self, coro, name: str = "follow-up") -> asyncio.Task:
+        """Stop vehicle requests as soon as unload starts, before platform teardown."""
+        task = self.config_entry.async_create_background_task(self.hass, coro, f"{DOMAIN} {name}")
+        if not task.done():
+            # Home Assistant only cancels entry tasks after async_unload_entry returns.
+            @callback
+            def cancel_on_unload() -> None:
+                if self._unloading:
+                    task.cancel()
+
+            unsubscribe = self.config_entry.async_on_state_change(cancel_on_unload)
+            task.add_done_callback(lambda _: unsubscribe())
+        return task
+
+    async def async_run_action(self, action, *, wake_vin: str | None = None) -> None:
+        """Keep the action tied to this account even when its caller outlives it."""
+        with translate_service_errors(self):
+            try:
+                await self.schedule_background_task(action, "action")
+            except asyncio.CancelledError:
+                if not self._unloading:
+                    raise
+        # Unload can also win the race between the action finishing and its caller resuming.
+        if self._unloading:
+            raise HomeAssistantError("The Toyota account was unloaded. Check the vehicle's status.")
+        if wake_vin is not None:
+            record_vehicle_wake(self.hass, self.config_entry, wake_vin)
 
     async def async_refresh_vehicle(self, vehicle: ToyotaVehicle) -> None:
         """Request a manual wake and follow just this vehicle's status."""
         previous = vehicle.status_observed_at
-        with translate_service_errors(self):
-            await vehicle.poll_vehicle_refresh()
-        record_vehicle_wake(self.hass, self.config_entry, vehicle.vin)
+        await self.async_run_action(vehicle.poll_vehicle_refresh(), wake_vin=vehicle.vin)
         self.async_update_listeners()
         self.schedule_background_task(
             follow_vehicle_refresh(self, vehicle, previous, delay=COMMAND_REFRESH_DELAY)
@@ -171,9 +193,7 @@ class ToyotaCoordinator(DataUpdateCoordinator[list[ToyotaVehicle]]):
         self, vehicle: ToyotaVehicle, command: RemoteRequestCommand
     ) -> None:
         """Send a command and follow up on its result."""
-        with translate_service_errors(self):
-            await vehicle.send_command(command)
-        record_vehicle_wake(self.hass, self.config_entry, vehicle.vin)
+        await self.async_run_action(vehicle.send_command(command), wake_vin=vehicle.vin)
         self.schedule_background_task(
             refresh_after_command(self, vehicle.vin, command, delay=COMMAND_REFRESH_DELAY)
         )
@@ -247,9 +267,8 @@ class ToyotaCoordinator(DataUpdateCoordinator[list[ToyotaVehicle]]):
                             vehicle.model_name,
                         )
                         record_vehicle_wake(self.hass, entry, vehicle.vin)
-                        # Unloading cancels the wake, even in a poll that outlasts the account.
-                        await entry.async_create_background_task(
-                            self.hass, vehicle.poll_vehicle_refresh(), f"{DOMAIN} automatic wake"
+                        await self.schedule_background_task(
+                            vehicle.poll_vehicle_refresh(), "automatic wake"
                         )
                         wake_requested = True
                     except AuthError:
@@ -342,13 +361,14 @@ async def async_setup(hass: HomeAssistant, _processed_config) -> bool:
 
         vehicle = next(item for item in coordinator.data if item.vin == vin)
         if remote_action in ("set_climate_schedule", "delete_climate_schedule"):
-            with translate_service_errors(coordinator):
-                await vehicle.update_climate_schedule(
+            await coordinator.async_run_action(
+                vehicle.update_climate_schedule(
                     service_call.data.get("schedule_id"),
                     zone=dt_util.get_default_time_zone(),
                     delete=remote_action == "delete_climate_schedule",
                     **_schedule_changes(service_call, {"start_time": "time"}),
                 )
+            )
             coordinator.async_update_listeners()
             return
         if remote_action in ("set_charge_schedule", "delete_charge_schedule"):
@@ -356,14 +376,14 @@ async def async_setup(hass: HomeAssistant, _processed_config) -> bool:
                 service_call,
                 {"start_time": "startTime", "end_time": "endTime", "days": "daysOfTheWeek"},
             )
-            with translate_service_errors(coordinator):
-                await vehicle.update_charge_schedule(
+            await coordinator.async_run_action(
+                vehicle.update_charge_schedule(
                     service_call.data.get("schedule_id"),
                     delete=remote_action == "delete_charge_schedule",
                     **changes,
-                )
-            if config_entry is not None:
-                record_vehicle_wake(hass, config_entry, vin)
+                ),
+                wake_vin=vin,
+            )
             coordinator.async_update_listeners()
             return
         command = COMMAND_MAP[remote_action]

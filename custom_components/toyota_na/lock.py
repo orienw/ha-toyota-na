@@ -14,9 +14,7 @@ from .base_entity import ToyotaNABaseEntity
 from .command_refresh import refresh_after_command
 from .const import COMMAND_REFRESH_DELAY
 from .entity_discovery import setup_entity_discovery
-from .service_helpers import translate_service_errors
 from .vehicle import RemoteRequestCommand
-from .wake_policy import record_vehicle_wake
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -37,7 +35,6 @@ async def async_setup_entry(
             ):
                 continue
             yield ToyotaLock(
-                config_entry,
                 coordinator,
                 "",
                 vehicle.vin,
@@ -57,13 +54,8 @@ class ToyotaLock(ToyotaNABaseEntity, LockEntity):
         """Use the vehicle name for its primary lock entity."""
         return None
 
-    def __init__(
-        self,
-        config_entry: ConfigEntry,
-        *args: Any,
-    ):
+    def __init__(self, *args: Any):
         super().__init__(*args)
-        self._config_entry = config_entry
         # Commands still in progress by ID, oldest first.
         self._commands: dict[int, RemoteRequestCommand] = {}
         self._command_id = 0
@@ -107,13 +99,13 @@ class ToyotaLock(ToyotaNABaseEntity, LockEntity):
             self._commands[command_id] = command
             self.async_write_ha_state()
             try:
-                with translate_service_errors(self.coordinator):
-                    await self.vehicle.send_command(command)
+                await self.coordinator.async_run_action(
+                    self.vehicle.send_command(command), wake_vin=self.vin
+                )
             except Exception, asyncio.CancelledError:
                 self._commands.pop(command_id, None)
                 self.async_write_ha_state()
                 raise
-            record_vehicle_wake(self.hass, self._config_entry, self.vin)
             self.coordinator.schedule_background_task(self._background_refresh(command_id, command))
 
     async def _background_refresh(self, command_id, command):

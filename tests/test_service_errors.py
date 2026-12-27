@@ -225,6 +225,31 @@ async def test_cancellation_and_unexpected_errors_propagate(hass, commands, subt
                 assert account.get_vehicles.await_count == polls
 
 
+@pytest.mark.parametrize("index", [0, 1, 2, 4], ids=["button", "refresh", "lock", "action"])
+async def test_removal_stops_pending_commands_without_writing_entry_or_state(hass, commands, index):
+    vehicle, account, lock, actions = commands
+    domain, service, target, operation = actions[index]
+    waiting, answer = asyncio.Event(), asyncio.Event()
+
+    async def delayed(*args):
+        waiting.set()
+        await answer.wait()
+
+    with patch.object(vehicle, operation, delayed):
+        command = hass.async_create_task(
+            hass.services.async_call(domain, service, target, blocking=True)
+        )
+        await asyncio.wait_for(waiting.wait(), 1)
+        await hass.config_entries.async_remove(account.entry.entry_id)
+        answer.set()
+        with pytest.raises(HomeAssistantError, match="unloaded"):
+            await command
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert vehicle.status_reads == 0
+    assert hass.states.get(lock) is None
+
+
 @pytest.mark.parametrize("native", [True, False], ids=["native_lock", "toyota_service"])
 @pytest.mark.parametrize("failure", ["timeout", "handshake"])
 async def test_remote_connection_errors_keep_credentials_out_of_errors_and_logs(

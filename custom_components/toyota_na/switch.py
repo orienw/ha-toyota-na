@@ -11,8 +11,6 @@ from .climate_helpers import climate_parameters
 from .climate_schedule_helpers import local_climate_schedule
 from .const import DOMAIN
 from .entity_discovery import setup_entity_discovery
-from .service_helpers import translate_service_errors
-from .wake_policy import record_vehicle_wake
 
 CLIMATE_SWITCHES = (
     ("Front Defroster", "mdi:car-defrost-front", ("defrost", "frontDefrost")),
@@ -111,8 +109,9 @@ class ToyotaClimateSettingsSwitch(ToyotaNABaseEntity, SwitchEntity):
         vehicle = self.vehicle
         if vehicle is None or not self.available:
             raise ServiceValidationError("Climate settings are unavailable for this vehicle.")
-        with translate_service_errors(self.coordinator):
-            await vehicle.update_climate_settings(**self._changes(enabled))
+        await self.coordinator.async_run_action(
+            vehicle.update_climate_settings(**self._changes(enabled))
+        )
         self.coordinator.async_update_listeners()
 
     def _changes(self, enabled):
@@ -195,8 +194,7 @@ class ToyotaScheduleSwitch(ToyotaNABaseEntity, SwitchEntity):
         vehicle = self.vehicle
         if vehicle is None or not self.available:
             raise ServiceValidationError(f"This {self.label.lower()} is unavailable.")
-        with translate_service_errors(self.coordinator):
-            await self._update_schedule(vehicle, enabled)
+        await self._update_schedule(vehicle, enabled)
         self.coordinator.async_update_listeners()
 
 
@@ -229,8 +227,10 @@ class ToyotaClimateScheduleSwitch(ToyotaScheduleSwitch):
         return None
 
     async def _update_schedule(self, vehicle, enabled):
-        await vehicle.update_climate_schedule(
-            self._identifier, zone=dt_util.get_default_time_zone(), enabled=enabled
+        await self.coordinator.async_run_action(
+            vehicle.update_climate_schedule(
+                self._identifier, zone=dt_util.get_default_time_zone(), enabled=enabled
+            )
         )
 
 
@@ -263,8 +263,9 @@ class ToyotaChargeScheduleSwitch(ToyotaScheduleSwitch):
         }
 
     async def _update_schedule(self, vehicle, enabled):
-        await vehicle.update_charge_schedule(self._identifier, enabled=enabled)
-        record_vehicle_wake(self.hass, self.coordinator.config_entry, self.vin)
+        await self.coordinator.async_run_action(
+            vehicle.update_charge_schedule(self._identifier, enabled=enabled), wake_vin=self.vin
+        )
 
 
 SCHEDULE_SWITCHES = (ToyotaChargeScheduleSwitch, ToyotaClimateScheduleSwitch)
