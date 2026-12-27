@@ -8,7 +8,12 @@ from typing import Any
 
 import aiohttp
 import voluptuous as vol
-from homeassistant.config_entries import ConfigEntry, ConfigEntryState
+from homeassistant.config_entries import (
+    SIGNAL_CONFIG_ENTRY_CHANGED,
+    ConfigEntry,
+    ConfigEntryChange,
+    ConfigEntryState,
+)
 from homeassistant.core import HassJob, HomeAssistant, ServiceCall, callback
 from homeassistant.exceptions import (
     ConfigEntryAuthFailed,
@@ -20,6 +25,7 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import service
 from homeassistant.helpers.aiohttp_client import async_create_clientsession
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
@@ -323,6 +329,18 @@ def _schedule_changes(service_call: ServiceCall, renamed: dict[str, str]) -> dic
 
 
 async def async_setup(hass: HomeAssistant, _processed_config) -> bool:
+    @callback
+    def clear_disabled_repairs(_change: ConfigEntryChange, entry: ConfigEntry) -> None:
+        # Home Assistant skips async_unload_entry when setup is waiting to retry.
+        if (
+            entry.domain == DOMAIN
+            and entry.disabled_by
+            and entry.state is ConfigEntryState.NOT_LOADED
+        ):
+            sync_remote_access_issues(hass, entry, [])
+
+    async_dispatcher_connect(hass, SIGNAL_CONFIG_ENTRY_CHANGED, clear_disabled_repairs)
+
     @service.verify_domain_control(DOMAIN)
     async def async_service_handle(service_call: ServiceCall) -> None:
         """Handle dispatched services."""
@@ -546,9 +564,6 @@ async def async_unload_entry(hass: HomeAssistant, entry: ToyotaConfigEntry) -> b
             # A reload can wait for the normal HTTP timeout before reusing the saved session.
             await runtime_data.client.auth.stop_refreshes()
             await runtime_data.ws_handler.stop()
-        if entry.disabled_by:
-            sync_remote_access_issues(hass, entry, [])
-
     return unload_ok
 
 

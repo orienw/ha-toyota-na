@@ -6,7 +6,7 @@ import logging
 import pytest
 from common import FakeVehicle
 from ha_helpers import MockConfigEntry
-from homeassistant.config_entries import ConfigEntryDisabler
+from homeassistant.config_entries import ConfigEntryDisabler, ConfigEntryState
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.update_coordinator import UpdateFailed
 
@@ -135,8 +135,9 @@ async def test_removing_the_account_clears_its_repairs(hass, setup_vehicles, veh
     assert issues(hass) == {}
 
 
+@pytest.mark.parametrize("retrying", [False, True], ids=["loaded", "setup_retry"])
 async def test_disabling_the_account_clears_its_repairs_until_it_is_enabled(
-    hass, setup_vehicles, vehicle
+    hass, setup_vehicles, vehicle, retrying
 ):
     vehicle.remote_display = 8
     account = await setup_vehicles([vehicle])
@@ -144,6 +145,13 @@ async def test_disabling_the_account_clears_its_repairs_until_it_is_enabled(
     assert expected
 
     entry_id = account.entry.entry_id
+    if retrying:
+        account.get_vehicles.side_effect = TimeoutError()
+        assert not await hass.config_entries.async_reload(entry_id)
+        assert account.entry.state is ConfigEntryState.SETUP_RETRY
+        assert issues(hass) == expected
+        account.get_vehicles.side_effect = None
+
     await hass.config_entries.async_set_disabled_by(entry_id, ConfigEntryDisabler.USER)
     assert issues(hass) == {}
     await hass.config_entries.async_set_disabled_by(entry_id, None)
