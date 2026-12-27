@@ -11,8 +11,6 @@ from .vehicle import ToyotaVehicle
 from .vehicle_helpers import (
     app_int,
     has_remote_subscription,
-    is_electric_vehicle,
-    is_plug_in_hybrid,
     vehicle_route,
     vehicle_vin,
 )
@@ -67,19 +65,24 @@ async def get_vehicles(
         generation = ApiVehicleGeneration(generation_name)
         region, brand, backdoor_type = vehicle_route(api_vehicle)
         subscribed = has_remote_subscription(api_vehicle)
-        electric = is_electric_vehicle(api_vehicle)
-        plug_in_hybrid = is_plug_in_hybrid(api_vehicle)
         model_name = api_vehicle.get("modelName")
         model_year = api_vehicle.get("modelYear")
         remote_display = app_int(api_vehicle.get("remoteDisplay"))
 
         existing = vehicles_by_vin.get(vin) if vehicles_by_vin is not None else None
+        # Both battery EVs and plug-in hybrids can report evVehicle. A partial
+        # vehicle list must not change the fuel type we already know for this VIN.
+        raw_fuel = api_vehicle.get("fuelType")
+        fuel_type = raw_fuel.strip().upper() if isinstance(raw_fuel, str) else ""
+        if not fuel_type and existing is not None:
+            fuel_type = existing.fuel_type
+        electric = api_vehicle.get("evVehicle") is True or fuel_type in ("E", "I")
         if (
             existing is not None
             and existing.generation == generation
             and existing.region == region
             and existing.electric == electric
-            and existing.plug_in_hybrid == plug_in_hybrid
+            and existing.fuel_type == fuel_type
         ):
             existing.update_metadata(
                 has_remote_subscription=subscribed,
@@ -113,7 +116,7 @@ async def get_vehicles(
                 legacy_capabilities=api_vehicle.get("capabilities"),
                 remote_display=remote_display,
                 window_telemetry=window_telemetry,
-                plug_in_hybrid=plug_in_hybrid,
+                fuel_type=fuel_type,
             )
 
         await vehicle.update(ws_handler=ws_handler)

@@ -367,7 +367,7 @@ class ToyotaVehicle:
         legacy_capabilities: list | None = None,
         remote_display: int | None = None,
         window_telemetry: bool = False,
-        plug_in_hybrid: bool = False,
+        fuel_type: str = "",
     ):
         self._features: dict[VehicleFeatures, VehicleValue] = {}
         self._client = client
@@ -386,7 +386,7 @@ class ToyotaVehicle:
         self._legacy_capabilities = legacy_capabilities or []
         self._remote_display = remote_display
         self._window_telemetry = window_telemetry
-        self._plug_in_hybrid = plug_in_hybrid
+        self.fuel_type = fuel_type
         self._climate_settings: dict = {}
         self._climate_lock = asyncio.Lock()
         self._climate_schedules: dict = {}
@@ -487,7 +487,7 @@ class ToyotaVehicle:
 
     @property
     def plug_in_hybrid(self) -> bool:
-        return self._plug_in_hybrid
+        return self.fuel_type == "I"
 
     @property
     def brand(self) -> str:

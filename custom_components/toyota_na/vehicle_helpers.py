@@ -79,20 +79,6 @@ def app_int(value: Any) -> int | None:
     return int(value) if type(value) is float and value.is_integer() else None
 
 
-def is_electric_vehicle(vehicle: Mapping[str, Any]) -> bool:
-    """Normalize electric-vehicle markers returned by different generations."""
-    fuel_type = vehicle.get("fuelType")
-    return vehicle.get("evVehicle") is True or (
-        isinstance(fuel_type, str) and fuel_type.upper() in ("E", "I")
-    )
-
-
-def is_plug_in_hybrid(vehicle: Mapping[str, Any]) -> bool:
-    """Match the fuel type Toyota's app uses for plug-in hybrids."""
-    fuel_type = vehicle.get("fuelType")
-    return isinstance(fuel_type, str) and fuel_type.upper() == "I"
-
-
 def first_capability(
     remote: Mapping[str, Any],
     extended: Mapping[str, Any],

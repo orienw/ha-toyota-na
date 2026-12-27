@@ -4,6 +4,7 @@ import unittest
 from copy import deepcopy
 from datetime import UTC, datetime
 
+import payloads
 import pytest
 from common import FakeVehicle, entity_id, make_17cy_vehicle, make_24mm_vehicle, make_vehicle, poll
 from ha_helpers import MockConfigEntry
@@ -205,7 +206,8 @@ async def test_rest_ranges_keep_zero_values_and_report_distance_units(
 ):
     hass.config.units = US_CUSTOMARY_SYSTEM if unit == "mi" else METRIC_SYSTEM
     vehicle = factory()
-    vehicle._has_electric = vehicle._plug_in_hybrid = True
+    vehicle._has_electric = True
+    vehicle.fuel_type = "I"
     vehicle._has_remote_subscription = False
     vehicle._parse_electric_status(
         {
@@ -238,6 +240,7 @@ async def test_rest_ranges_keep_zero_values_and_report_distance_units(
 async def test_battery_electric_vehicle_has_no_gasoline_range(hass, setup_vehicles):
     vehicle = make_vehicle()
     vehicle._has_electric = True
+    vehicle.fuel_type = "E"
     vehicle._parse_electric_status(
         {"vehicleInfo": {"chargeInfo": {"evDistance": 24, "gasolineTravelableDistance": 0}}}
     )
@@ -246,9 +249,36 @@ async def test_battery_electric_vehicle_has_no_gasoline_range(hass, setup_vehicl
     assert entity_id(hass, "sensor", "TESTVIN.Gasoline Range") is None
 
 
+@pytest.mark.parametrize("ev_flag", [True, False])
+async def test_missing_fuel_type_keeps_a_plug_in_hybrids_gasoline_range(hass, toyota, ev_flag):
+    car = payloads.vehicle_entry("17CYPLUS", ev_flag) | {"fuelType": "I"}
+    cloud, entry = await toyota([car])
+    unique_id = f"{car['vin']}.Gasoline Range"
+    sensor = entity_id(hass, "sensor", unique_id)
+    assert hass.states.get(sensor).state == "300"
+
+    del car["fuelType"]
+    await poll(hass, entry)
+    assert entity_id(hass, "sensor", unique_id) == sensor
+    assert hass.states.get(sensor).state == "300"
+
+    # Even without a previous poll to go on, keep the registry entry until Toyota
+    # identifies the vehicle as a battery EV.
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert entity_id(hass, "sensor", unique_id) == sensor
+    cloud.vehicles = [{**car, "fuelType": "I"}]
+    await poll(hass, entry)
+    assert hass.states.get(sensor).state == "300"
+    cloud.vehicles = [{**car, "fuelType": "E"}]
+    await poll(hass, entry)
+    assert entity_id(hass, "sensor", unique_id) is None
+
+
 async def test_upgrade_removes_gasoline_range_only_for_known_battery_evs(hass, setup_vehicles):
     electric = FakeVehicle(set())
     electric.electric = True
+    electric.fuel_type = "E"
     hybrid = make_24mm_vehicle()
     account = await setup_vehicles([electric, hybrid])
     registry = er.async_get(hass)
@@ -276,6 +306,7 @@ async def test_upgrade_removes_gasoline_range_only_for_known_battery_evs(hass, s
     returning = FakeVehicle(set(), vin="OTHERVIN")
     shared = FakeVehicle(set(), vin="SHAREDVIN")
     returning.electric = shared.electric = True
+    returning.fuel_type = shared.fuel_type = "E"
     account.get_vehicles.return_value = [electric, hybrid, returning, shared]
     await poll(hass, account.entry)
     assert registry.async_get(absent) is None
@@ -406,7 +437,8 @@ async def test_returned_measurements_are_discovered_without_subscription(
     hass, setup_vehicles, subtests
 ):
     vehicle = make_vehicle()
-    vehicle._has_electric = vehicle._plug_in_hybrid = True
+    vehicle._has_electric = True
+    vehicle.fuel_type = "I"
     vehicle._has_remote_subscription = False
     vehicle._feature_flags = {"electric": 2, "vehicleState": 0}
     vehicle.apply_graphql_status(deepcopy(STATUS))

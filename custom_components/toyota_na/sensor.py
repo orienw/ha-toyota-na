@@ -93,7 +93,7 @@ async def async_setup_entry(
     def remove_stale_gasoline_ranges():
         # Older versions created this sensor on battery EVs. A car can return after setup.
         for vehicle in coordinator.data or []:
-            if not vehicle.electric or vehicle.plug_in_hybrid:
+            if vehicle.fuel_type != "E":
                 continue
             unique_id = vehicle_entity_unique_id(vehicle.vin, "Gasoline Range")
             entity_id = registry.async_get_entity_id("sensor", DOMAIN, unique_id)

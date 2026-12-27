@@ -20,11 +20,7 @@ from custom_components.toyota_na.vehicle import (
     RemoteRequestCommand,
     ToyotaVehicle,
 )
-from custom_components.toyota_na.vehicle_helpers import (
-    has_remote_subscription,
-    is_electric_vehicle,
-    is_plug_in_hybrid,
-)
+from custom_components.toyota_na.vehicle_helpers import has_remote_subscription
 
 EMAIL = "owner@example.com"
 STATUS_24MM = json.loads((Path(__file__).parent / "fixtures/vehicle_24mm.json").read_text())
@@ -98,7 +94,8 @@ class FakeVehicle:
     supports_climate_settings = False
     supports_climate_schedules = False
     supports_charge_schedules = False
-    plug_in_hybrid = False
+    fuel_type = ""
+    plug_in_hybrid = ToyotaVehicle.plug_in_hybrid
 
     _feature_flags = None
     uses_appsync = True
@@ -153,7 +150,8 @@ def make_vehicle(client=None):
     return ToyotaVehicle(
         client=client or object(),
         has_remote_subscription=has_remote_subscription(LEXUS_21MM_COUPE),
-        has_electric=is_electric_vehicle(LEXUS_21MM_COUPE),
+        has_electric=False,
+        fuel_type=LEXUS_21MM_COUPE["fuelType"],
         model_name=LEXUS_21MM_COUPE["modelName"],
         model_year=LEXUS_21MM_COUPE["modelYear"],
         vin="TESTVIN",
@@ -183,7 +181,7 @@ def make_24mm_vehicle(client=None):
     return ToyotaVehicle(
         client=client or object(),
         has_remote_subscription=has_remote_subscription(TWENTY_FOUR_MM_PHEV),
-        has_electric=is_electric_vehicle(TWENTY_FOUR_MM_PHEV),
+        has_electric=True,
         model_name=TWENTY_FOUR_MM_PHEV["modelName"],
         model_year=TWENTY_FOUR_MM_PHEV["modelYear"],
         vin="TESTVIN24",
@@ -193,7 +191,7 @@ def make_24mm_vehicle(client=None):
         backdoor_type=TWENTY_FOUR_MM_PHEV["backdoorType"],
         remote_capabilities=TWENTY_FOUR_MM_PHEV["remoteServiceCapabilities"],
         extended_capabilities=TWENTY_FOUR_MM_PHEV["extendedCapabilities"],
-        plug_in_hybrid=is_plug_in_hybrid(TWENTY_FOUR_MM_PHEV),
+        fuel_type=TWENTY_FOUR_MM_PHEV["fuelType"],
     )
 
 
