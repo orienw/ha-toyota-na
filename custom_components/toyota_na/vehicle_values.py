@@ -19,7 +19,7 @@ class ReadStatus:
 
 @dataclass
 class Opening:
-    """An opening (door, window, trunk, hood, moonroof, warning, or charging flag)."""
+    """An opening (door, window, trunk, hood, moonroof, warning, charging or running flag)."""
 
     closed: bool | None = None
     locked: bool | None = None

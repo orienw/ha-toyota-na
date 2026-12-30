@@ -111,9 +111,12 @@ def appsync_openings(on):
 
 
 def test_every_opening_and_sensor_is_checked():
-    assert {config["name"] for config in BINARY_SENSORS} - {"Remote Start", "Charging Status"} == (
-        set(OPENINGS)
-    )
+    assert {config["name"] for config in BINARY_SENSORS} == {
+        *OPENINGS,
+        "Remote Start",
+        "Vehicle Running",
+        "Charging Status",
+    }
     assert {config["name"] for config in SENSORS} == {
         *REST_READINGS,
         *REST_ELECTRIC_READINGS,

@@ -200,8 +200,8 @@ commands and vehicle wakes require active remote access.
   Tailgate Lock
 * **Fuel & driving:** Fuel Level, Distance To Empty, Gasoline Range, Average
   and Trip Fuel Consumption, Odometer, Next Service, Trip Details A and B, Trip
-  Count, Speed (choose `km/h` or `mph` in the entity's settings), and Remote
-  Start running state
+  Count, Speed (choose `km/h` or `mph` in the entity's settings), Remote Start
+  running state, and Vehicle Running
 * **Tires:** Pressure and pressure warning for each tire, including the spare
 * **EV & charging:** EV Battery Level, EV Range, EV Range AC, Plugged In,
   Plug Status, Connector Status, Charging Status, Charge Type, Charging Rate, Remaining
@@ -215,6 +215,12 @@ commands and vehicle wakes require active remote access.
 
 A few sensor details:
 
+* **Vehicle Running** is on whenever Toyota reports the vehicle running,
+  including when you start it yourself. **Remote Start** covers only remote
+  starts. On a hybrid, **Vehicle Running** doesn't tell you whether the gasoline
+  engine is on. The sensor is available on `21MM`, `24MM`, and `26BEV` vehicles
+  once Toyota reports a running state. On `21MM` it changes only with live
+  updates, so it keeps its last state if one is missed.
 * **Plug Status**, **Connector Status**, and **Remote Access** map Toyota's
   codes to readable states. Unrecognized values report `Unknown` with Toyota's
   original value preserved in the `raw_value` attribute.

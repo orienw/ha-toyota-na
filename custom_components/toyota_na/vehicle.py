@@ -105,6 +105,7 @@ class VehicleFeatures(Enum):
 
     # Engine status
     RemoteStartStatus = auto()
+    VehicleRunning = auto()
 
     # Location
     RealTimeLocation = auto()
@@ -1399,6 +1400,13 @@ class ToyotaVehicle:
                     self._observe_status_time(engine_observed_at)
                 running = normalize_engine_state(
                     first_status_code(engine.get("running"), engine.get("status"))
+                )
+                # REST engine status is left out: Toyota's app uses it only for remote starts.
+                self._store_opening(
+                    VehicleFeatures.VehicleRunning,
+                    None if running is None else not running,
+                    None,
+                    engine_observed_at,
                 )
                 stop_time = parse_api_timestamp(engine.get("stopTime"))
                 # IgOnOff is the driver's ignition. For 24MM and newer, Toyota's app

@@ -295,6 +295,13 @@ BINARY_SENSORS = [
         "electric": False,
     },
     {
+        "device_class": BinarySensorDeviceClass.RUNNING,
+        "feature": VehicleFeatures.VehicleRunning,
+        "icon": "mdi:car",
+        "name": "Vehicle Running",
+        "electric": False,
+    },
+    {
         "device_class": BinarySensorDeviceClass.BATTERY_CHARGING,
         "feature": VehicleFeatures.ChargingStatus,
         "icon": "mdi:ev-station",

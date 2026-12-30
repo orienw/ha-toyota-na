@@ -87,6 +87,42 @@ async def test_an_engine_push_is_not_replayed_after_rest_reports_it_stopped(hass
     assert hass.states.get(engine).state == "off"
 
 
+@pytest.mark.parametrize("car", [REST_GAS, APPSYNC_GAS], ids=["21MM", "24MM"])
+async def test_vehicle_running_covers_a_drive_that_is_not_a_remote_start(hass, toyota, car):
+    cloud, entry = await toyota([car])
+    vin = car["vin"]
+
+    async def drive(minute, running):
+        cloud.push_status(
+            vin,
+            {
+                "vin": vin,
+                "vehicleState": {
+                    "engine": {
+                        "running": running,
+                        "lastUpdateBy": "IgOnOff",
+                        "lastUpdateDateTime": f"2026-09-15T13:{minute}:00Z",
+                    }
+                },
+            },
+        )
+        await hass.async_block_till_done()
+
+    def states():
+        return [
+            hass.states.get(entity_id(hass, "binary_sensor", f"{vin}.{name}")).state
+            for name in ("Vehicle Running", "Remote Start")
+        ]
+
+    await drive(10, True)
+    assert states() == ["on", "off"]
+    # REST engine status still says no remote start is active.
+    await poll(hass, entry)
+    assert states() == ["on", "off"]
+    await drive(20, False)
+    assert states() == ["off", "off"]
+
+
 async def test_a_lock_push_is_not_replayed_over_a_read_with_the_same_timestamp(hass, toyota):
     cloud, entry = await toyota([APPSYNC_GAS])
     vin = APPSYNC_GAS["vin"]

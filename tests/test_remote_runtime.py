@@ -85,6 +85,28 @@ class RemoteRuntimeTests(unittest.IsolatedAsyncioTestCase):
         vehicle.apply_pushed_status(remote_status(lastUpdateBy="IgOnOff"))
         self.assertFalse(vehicle.features[VehicleFeatures.RemoteStartStatus].on)
 
+    def test_vehicle_running_follows_every_start_and_stop(self):
+        def running(vehicle):
+            return not vehicle.features[VehicleFeatures.VehicleRunning].closed
+
+        for make in (make_vehicle, make_24mm_vehicle):
+            for source in ("Remote", "IgOnOff", "Vehicle"):
+                with self.subTest(make=make.__name__, source=source):
+                    vehicle = make()
+                    vehicle.apply_pushed_status(remote_status(lastUpdateBy=source, stopTime=None))
+                    self.assertTrue(running(vehicle))
+                    # An update without a recognized state says nothing about a stop.
+                    vehicle.apply_pushed_status(remote_status(running=None, status="Pending"))
+                    self.assertTrue(running(vehicle))
+                    vehicle.apply_pushed_status(remote_status(running=False, lastUpdateBy=source))
+                    self.assertFalse(running(vehicle))
+
+    def test_unknown_or_rest_engine_status_does_not_report_vehicle_running(self):
+        vehicle = make_vehicle()
+        vehicle.apply_pushed_status(remote_status(running=None, status="unknown"))
+        vehicle._parse_engine_status({"status": "1"})
+        self.assertNotIn(VehicleFeatures.VehicleRunning, vehicle.features)
+
     async def test_extend_refreshes_session_before_sending(self):
         client = types.SimpleNamespace(
             graphql_get_vehicle_status=AsyncMock(return_value=remote_status())
